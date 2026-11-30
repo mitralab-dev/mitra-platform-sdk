@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.9.0-beta.4
+
+The `GOOGLE` provider and the chat resilience for the Crew, from `@mitralab.io/sdk-core@0.3.12`
+(mitra-core-sdk#161 and #158).
+
+- `client.agentCredentials` accepts `GOOGLE` for `saveApiKey`, `remove` and `usage` (a Gemini API
+  key) and for `startOAuth` and `exchangeOAuth` (a Google account), where the Copilot has them on.
+  `exchangeOAuth` may answer `connected: false` while the code is verified: the same call again
+  only asks. Device authorization stays `OPENAI` only.
+- Depend on `@mitralab.io/sdk-core@0.3.12`. Behavior change: the session's `history` holds only
+  the chat's own thread. A subagent's rows no longer enter it and a card reads them with the new
+  `session.loadSubagent(toolId, { limit?, before? })`; the tool call that spawned the subagent
+  stays in `history`. `agentTasks.listMessages` takes `thread: "root"` and `parentToolId`; `send`
+  and `sendAndWait` take `clientMessageId`; `session({ taskId, reopen: true })` replaces a session
+  in `error`; the session emits `delivery` for a message that has not reached the server in 20 s.
+  The details are in the Core changelog for 0.3.12.
+- New exported type: `AgentSubagentHistory`.
+
 ## 1.9.0-beta.3
 
 The turn state and the chat's own instructions, from `@mitralab.io/sdk-core@0.3.11`

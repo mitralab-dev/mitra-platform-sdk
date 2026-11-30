@@ -133,6 +133,7 @@ import {
   executeServerFunctionMitra,
   loginWithGoogleMitra,
   type AgentReadyProvider,
+  type AgentSubagentHistory,
   type AgentTaskLastTurn,
   type AgentTaskTurn,
   type AgentTaskTurnStateEntry,
@@ -198,6 +199,8 @@ void turnStates?.then(([entry]) => {
   void [lastTurn]
 })
 void client.agentTasks.setInstructions?.("00000000-0000-4000-8000-000000000001", null)
+void client.agentTasks.listMessages("00000000-0000-4000-8000-000000000001", { thread: "root" })
+void client.agentTasks.listMessages("00000000-0000-4000-8000-000000000001", { parentToolId: "tool-id" })
 const compactionsOf = (result: { compactions?: AgentTurnCompaction[] }): AgentTurnCompaction[] => result.compactions ?? []
 void compactionsOf
 const files: FilesModule = client.files
@@ -298,6 +301,8 @@ void client.agentCredentials.list()
 void client.agentCredentials.listModels()
 void client.agentCredentials.startOAuth("ANTHROPIC")
 void client.agentCredentials.startDeviceAuthorization("OPENAI")
+void client.agentCredentials.saveApiKey("GOOGLE", "secret")
+void client.agentCredentials.startOAuth("GOOGLE")
 // @ts-expect-error Session recovery is internal to Platform transports.
 void client.auth.handleUnauthorized(null)
 // @ts-expect-error Preview handoff is not part of the public template auth contract.
@@ -309,6 +314,13 @@ agentSession.send("hello")
 const readyProviders: Promise<AgentReadyProvider[]> = client.agentCredentials.providers("agent-id", { scope: "ACCOUNT" })
 const hasOlder: boolean = agentSession.hasOlder
 const olderItems: Promise<readonly NativeAgentTimelineItem[]> = agentSession.loadOlder()
+const subagentHistory: Promise<AgentSubagentHistory> = agentSession.loadSubagent("tool-id", { limit: 50 })
+void subagentHistory.then((page) => { const before: string | undefined = page.before; void [page.items, page.hasOlder, before] })
+const sentId: string | undefined = agentSession.send("again", { clientMessageId: "00000000-0000-4000-8000-000000000002" })
+void sentId
+agentSession.on("delivery", (delivery) => { const state: "delayed" | "sent" | "failed" = delivery.state; void [state, delivery.clientMessageId] })
+const reopened: NativeAgentTaskSession = client.agentTasks.session({ taskId: "task-id", reopen: true })
+void reopened
 agentSession.on("notification", (notification) => { const outcome: string = notification.outcome; void outcome })
 const notificationOf = (item: NativeAgentTimelineItem): Record<string, unknown> | undefined => (item.kind === "notification" ? item.payload : undefined)
 const notificationSummaryOf = (item: NativeAgentTimelineItem): string | undefined => (item.kind === "notification" ? item.summary : undefined)
@@ -397,6 +409,8 @@ const agentSession: sdk.NativeAgentTaskSession = client.agentTasks.session({ tas
 const readyProviders: Promise<sdk.AgentReadyProvider[]> = client.agentCredentials.providers()
 const hasOlder: boolean = agentSession.hasOlder
 const olderItems: Promise<readonly sdk.NativeAgentTimelineItem[]> = agentSession.loadOlder()
+const subagentHistory: Promise<sdk.AgentSubagentHistory> = agentSession.loadSubagent("tool-id")
+void subagentHistory
 agentSession.on("notification", (notification) => { const outcome: string = notification.outcome; void outcome })
 const notificationOf = (item: sdk.NativeAgentTimelineItem): Record<string, unknown> | undefined => (item.kind === "notification" ? item.payload : undefined)
 const notificationSummaryOf = (item: sdk.NativeAgentTimelineItem): string | undefined => (item.kind === "notification" ? item.summary : undefined)
