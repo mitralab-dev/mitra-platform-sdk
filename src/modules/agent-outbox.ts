@@ -310,6 +310,15 @@ export function holdSendsWhileOffline(
       notify(errors, { code: payload.code, error: payload.message });
     },
   });
+  // `session({ taskId, reopen: true })` closes a core session in `error` without this wrapper's
+  // `close`: a prompt held for the network would otherwise be handed to the closed session later.
+  const stopWatchingClose = session.on('statusChange', ({ status }) => {
+    if (status !== 'closed') return;
+    outbox.abandonGated(session, session.taskId);
+    stopHearing();
+    raws.clear();
+    errors.clear();
+  });
   const gated: Pick<AgentTaskSession, 'send' | 'sendAndWait' | 'close' | 'on'> = {
     on: (event, handler) => {
       const off = session.on(event, handler);
@@ -341,6 +350,7 @@ export function holdSendsWhileOffline(
         outbox.abandonGated(session, session.taskId);
         if (session.taskId) outbox.abandon(session.taskId);
       }
+      stopWatchingClose();
       stopHearing();
       raws.clear();
       errors.clear();

@@ -17,6 +17,10 @@ The `GOOGLE` provider and the chat resilience for the Crew, from `@mitralab.io/s
   stays in `history`. `agentTasks.listMessages` takes `thread: "root"` and `parentToolId`; `send`
   and `sendAndWait` take `clientMessageId`; `session({ taskId, reopen: true })` replaces a session
   in `error`; the session emits `delivery` for a message that has not reached the server in 20 s.
+  `delivery` counts only a message that reached the Core: while the browser is offline this SDK
+  holds the message before it and reports it with `inputUnsent` on `raw` instead.
+- A message held offline for a session that `reopen` closes is dropped and its `sendAndWait`
+  rejects, as when the app closes the session, instead of going later to the closed session.
   The details are in the Core changelog for 0.3.12.
 - New exported type: `AgentSubagentHistory`.
 
