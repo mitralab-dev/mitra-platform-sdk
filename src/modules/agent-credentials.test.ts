@@ -18,6 +18,22 @@ describe('createBrowserAgentCredentialsModule', () => {
     );
   });
 
+  it.each<[string, unknown, number, string, string, () => Promise<unknown>]>([
+    ['saveApiKey', undefined, 204, 'PUT', '/credentials/GOOGLE/api-key', () => credentials().saveApiKey('GOOGLE', 'secret')],
+    ['remove', undefined, 204, 'DELETE', '/credentials/GOOGLE', () => credentials().remove('GOOGLE')],
+    ['startOAuth', { authUrl: 'https://auth', state: 's' }, 200, 'POST', '/oauth/start', () => credentials().startOAuth('GOOGLE')],
+    ['exchangeOAuth', { connected: false, email: null }, 200, 'POST', '/oauth/exchange', () => credentials().exchangeOAuth('GOOGLE', { code: 'c', state: 's' })],
+  ])('accepts GOOGLE for %s and sends it to Core', async (_name, response, status, method, path, call) => {
+    const fetchMock = mockFetch(response, status);
+
+    await call();
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`https://api.mitra.io/copilot/api/v1${path}`);
+    expect(init.method).toBe(method);
+    expect(`${url} ${String(init.body)}`).toContain('GOOGLE');
+  });
+
   it.each<[string, unknown, number, (options?: AgentCredentialOptions) => Promise<unknown>]>([
     ['list', [], 200, (options) => credentials().list(options)],
     ['listModels', [], 200, (options) => credentials().listModels(undefined, options)],
@@ -74,10 +90,11 @@ describe('createBrowserAgentCredentialsModule', () => {
   });
 
   it.each([
-    ['saveApiKey', () => credentials().saveApiKey('GOOGLE' as 'ANTHROPIC', 'secret')],
-    ['remove', () => credentials().remove('GOOGLE' as 'OPENAI')],
-    ['usage', () => credentials().usage('GOOGLE' as 'OPENAI')],
+    ['saveApiKey', () => credentials().saveApiKey('MISTRAL' as 'ANTHROPIC', 'secret')],
+    ['remove', () => credentials().remove('MISTRAL' as 'OPENAI')],
+    ['usage', () => credentials().usage('MISTRAL' as 'OPENAI')],
     ['OAuth', () => credentials().startOAuth('OPENAI' as 'ANTHROPIC')],
+    ['device authorization for GOOGLE', () => credentials().startDeviceAuthorization('GOOGLE' as 'OPENAI')],
     ['device authorization', () => credentials().startDeviceAuthorization('ANTHROPIC' as 'OPENAI')],
   ])('rejects unsupported providers at runtime for %s', (_flow, call) => {
     const fetchMock = vi.fn();

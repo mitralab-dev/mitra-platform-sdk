@@ -288,6 +288,34 @@ describe('agent input outbox', () => {
       session.close();
     });
 
+    it('lets go of a prompt held for a session the core closes on reopen', async () => {
+      const inputs = copilot([accepted]);
+      const serve = vi.mocked(fetch).getMockImplementation()!;
+      let taskReads = 0;
+      vi.stubGlobal('fetch', vi.fn((input: unknown, init?: { body?: string }) => {
+        if (String(input).endsWith('/tasks/task-1') && ++taskReads === 1) {
+          return Promise.resolve({ ok: false, status: 500, json: async () => ({ message: 'down' }) });
+        }
+        return serve(input as string, init as RequestInit);
+      }));
+      const tasks = browserTasks();
+      const failed = tasks.session({ taskId: 'task-1' });
+      await vi.waitFor(() => expect(failed.status).toBe('error'));
+      goOffline();
+      const waiting = failed.sendAndWait('hello').catch((error: Error) => error.message);
+      expect(onlineListeners).toHaveLength(1);
+
+      const reopened = tasks.session({ taskId: 'task-1', reopen: true });
+
+      await expect(waiting).resolves.toContain('never sent');
+      expect(failed.status).toBe('closed');
+      expect(onlineListeners).toHaveLength(0);
+      goOnline();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(inputs).not.toHaveBeenCalled();
+      reopened.close();
+    });
+
     it('says so when the session closes with a prompt still waiting for the network', async () => {
       copilot([accepted]);
       const { session, errors } = await openSession();
@@ -553,7 +581,7 @@ describe('send on the offline gate', () => {
   // The core's send returns the message id since 0.3.0, and the wrapper has to hand it on.
   function gated(offline: boolean) {
     const send = vi.fn().mockReturnValue('msg-1');
-    const session = { taskId: 'task-1', status: 'idle', send } as unknown as AgentTaskSession;
+    const session = { taskId: 'task-1', status: 'idle', send, on: () => () => undefined } as unknown as AgentTaskSession;
     const network: OutboxNetwork = { isOffline: () => offline, onOnline: () => () => undefined };
     const outbox = new AgentInputOutbox({} as AgentTasksModule, network);
     return { send, wrapped: holdSendsWhileOffline(session, outbox) };

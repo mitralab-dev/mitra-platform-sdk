@@ -16,8 +16,8 @@ import {
 import { coreErrors } from '../core-errors';
 import type { HttpClient } from '../utils/http-client';
 
-export type AgentCredentialProvider = 'ANTHROPIC' | 'OPENAI';
-export type AgentOAuthProvider = 'ANTHROPIC';
+export type AgentCredentialProvider = 'ANTHROPIC' | 'OPENAI' | 'GOOGLE';
+export type AgentOAuthProvider = 'ANTHROPIC' | 'GOOGLE';
 export type AgentDeviceProvider = 'OPENAI';
 
 export interface AgentCredentialsModule {
@@ -68,6 +68,9 @@ export interface AgentCredentialsModule {
   deleteCustomProvider(id: string, options?: AgentCredentialOptions): Promise<void>;
 }
 
+const CREDENTIAL_PROVIDERS = ['ANTHROPIC', 'OPENAI', 'GOOGLE'] as const;
+const OAUTH_PROVIDERS = ['ANTHROPIC', 'GOOGLE'] as const;
+
 function requireProvider<T extends string>(
   provider: string,
   allowed: readonly T[],
@@ -88,23 +91,23 @@ export function createBrowserAgentCredentialsModule(
     listModels: (agentId, options) => core.listModels(agentId, options),
     providers: (agentId, options) => core.providers(agentId, options),
     usage: (provider, options) => {
-      requireProvider(provider, ['ANTHROPIC', 'OPENAI'] as const, 'Subscription usage');
+      requireProvider(provider, CREDENTIAL_PROVIDERS, 'Subscription usage');
       return core.usage(provider, options);
     },
     saveApiKey: (provider, apiKey, options) => {
-      requireProvider(provider, ['ANTHROPIC', 'OPENAI'] as const, 'API key authentication');
+      requireProvider(provider, CREDENTIAL_PROVIDERS, 'API key authentication');
       return core.saveApiKey(provider, apiKey, options);
     },
     remove: (provider, options) => {
-      requireProvider(provider, ['ANTHROPIC', 'OPENAI'] as const, 'Credential removal');
+      requireProvider(provider, CREDENTIAL_PROVIDERS, 'Credential removal');
       return core.remove(provider, options);
     },
     startOAuth: (provider, options) => {
-      requireProvider(provider, ['ANTHROPIC'] as const, 'OAuth');
+      requireProvider(provider, OAUTH_PROVIDERS, 'OAuth');
       return core.startOAuth(provider, options);
     },
     exchangeOAuth: (provider, input, options) => {
-      requireProvider(provider, ['ANTHROPIC'] as const, 'OAuth');
+      requireProvider(provider, OAUTH_PROVIDERS, 'OAuth');
       return core.exchangeOAuth(provider, input, options);
     },
     startDeviceAuthorization: (provider, options) => {
