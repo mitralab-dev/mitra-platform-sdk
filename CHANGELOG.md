@@ -15,7 +15,7 @@ subagent's rows back in `history`, from `@mitralab.io/sdk-core@0.3.13` (mitra-co
 - Behavior change: a running turn's live channel reconnects on every drop, with the box's replay,
   instead of once per turn. The error "Agent live channel disconnected after one recovery." is gone.
 - Behavior change: `history` keeps the subagent's rows again, as before 1.9.0-beta.4; the page
-  counts only the chat's own rows (`count=root`). `loadSubagent` and the `thread` and
+  counts only the chat's own rows (`count=root`); a Copilot without `count` still counts every row. `loadSubagent` and the `thread` and
   `parentToolId` options of `listMessages` stay.
 - `agentTasks.listMessages` takes `count: "root"`.
 - The offline hold of this SDK is unchanged: its `inputUnsent` and `inputSent` frames are not held
