@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.9.0-beta.5
+
+The queue with the session's open, the live channel that reconnects on every drop and the
+subagent's rows back in `history`, from `@mitralab.io/sdk-core@0.3.13` (mitra-core-sdk#164 and
+#158).
+
+- Depend on `@mitralab.io/sdk-core@0.3.13`. `session({ taskId })` on the box channel goes `idle`
+  only after the box's `stateSent`, with `queue` and `subagents` filled; until then the session
+  holds its events and lets them out in order, and a box that never sends it is waited for 2 s.
+  On a reopen, `queue` is set from `stateSent`.
+- Behavior change: a running turn's live channel reconnects on every drop, with the box's replay,
+  instead of once per turn. The error "Agent live channel disconnected after one recovery." is gone.
+- Behavior change: `history` keeps the subagent's rows again, as before 1.9.0-beta.4; the page
+  counts only the chat's own rows (`count=root`). `loadSubagent` and the `thread` and
+  `parentToolId` options of `listMessages` stay.
+- `agentTasks.listMessages` takes `count: "root"`.
+- The offline hold of this SDK is unchanged: its `inputUnsent` and `inputSent` frames are not held
+  by the session's open. The details are in the Core changelog for 0.3.13.
+
 ## 1.9.0-beta.4
 
 The `GOOGLE` provider and the chat resilience for the Crew, from `@mitralab.io/sdk-core@0.3.12`

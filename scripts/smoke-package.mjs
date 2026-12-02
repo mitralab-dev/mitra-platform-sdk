@@ -201,6 +201,7 @@ void turnStates?.then(([entry]) => {
 void client.agentTasks.setInstructions?.("00000000-0000-4000-8000-000000000001", null)
 void client.agentTasks.listMessages("00000000-0000-4000-8000-000000000001", { thread: "root" })
 void client.agentTasks.listMessages("00000000-0000-4000-8000-000000000001", { parentToolId: "tool-id" })
+void client.agentTasks.listMessages("00000000-0000-4000-8000-000000000001", { count: "root" })
 const compactionsOf = (result: { compactions?: AgentTurnCompaction[] }): AgentTurnCompaction[] => result.compactions ?? []
 void compactionsOf
 const files: FilesModule = client.files
