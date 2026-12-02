@@ -49,6 +49,9 @@ class FakeWebSocket {
       }
       this.readyState = 1;
       this.onopen?.();
+      // The box ends its open with `stateSent`; sdk-core 0.3.13 keeps the session out of `idle`
+      // until it arrives, up to 2 s.
+      this.message({ type: 'stateSent', payload: {}, timestamp: 0 });
     });
   }
 
