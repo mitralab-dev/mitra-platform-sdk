@@ -91,6 +91,8 @@ interface RefreshFlight {
 
 const DEFAULT_TOKEN_VALIDITY_MS = 30_000;
 const LOGOUT_PATH = '/api/v1/auth/logout';
+/** Where `mitra-interactions-sdk` keeps its own copy of the refresh token. It has no public API to delete it. */
+const LEGACY_SESSION_KEY = 'mitra-session';
 const PASSWORD_RESET_PATH = '/api/v1/auth/password/reset';
 
 /**
@@ -1798,7 +1800,9 @@ export class AuthModule {
   private removeFromStorage(): void {
     // Ending a tab session leaves the shared one to the tabs it belongs to.
     removeItem(sessionStorageOrNull(), this.storageKey);
-    if (!this.sessionScoped) removeItem(localStorageOrNull(), this.storageKey);
+    if (this.sessionScoped) return;
+    removeItem(localStorageOrNull(), this.storageKey);
+    removeLegacyRefreshToken(localStorageOrNull(), this.appId);
   }
 }
 
@@ -1831,5 +1835,18 @@ function removeItem(storage: Storage | null, key: string): void {
     storage?.removeItem(key);
   } catch {
     // Storage might be disabled
+  }
+}
+
+/** The legacy key is not per app, so a token of another app on the same origin stays. */
+function removeLegacyRefreshToken(storage: Storage | null, appId: string): void {
+  const stored = readItem(storage, LEGACY_SESSION_KEY);
+  if (!stored) return;
+  try {
+    const { refreshToken, ...rest } = JSON.parse(stored);
+    if (typeof refreshToken !== 'string' || !belongsToApp(refreshToken, appId)) return;
+    storage?.setItem(LEGACY_SESSION_KEY, JSON.stringify(rest));
+  } catch {
+    // Not the legacy SDK's JSON, or storage is disabled
   }
 }
