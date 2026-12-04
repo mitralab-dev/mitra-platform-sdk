@@ -295,6 +295,7 @@ describe('LegacySessionBridge', () => {
   });
 
   it('should clear the active legacy credentials on native sign-out', () => {
+    storage._store['mitra-session'] = JSON.stringify({ baseURL: LEGACY_URL });
     storage._store[STORAGE_KEY] = JSON.stringify({
       user: { id: 'u1', tenantId: 't1', email: 'user@test.com', name: null },
       token: 'native-access-token',
@@ -308,8 +309,40 @@ describe('LegacySessionBridge', () => {
     expect(getConfig().refreshToken).toBeUndefined();
     expect(getConfig().baseURL).toBe(LEGACY_URL);
     expect(getConfig().authUrl).toBe(LEGACY_URL);
-    // The legacy SDK has no public API for deleting its private persisted token.
-    expect(JSON.parse(storage._store['mitra-session']).refreshToken).toBe(appScopedRefreshToken);
+    expect(JSON.parse(storage._store['mitra-session'])).toEqual({ baseURL: LEGACY_URL });
+  });
+
+  it('should leave the legacy refresh token of another app on sign-out', () => {
+    const stored = JSON.stringify({ refreshToken: fakeJwt({ app_id: 'other-app' }) });
+    storage._store['mitra-session'] = stored;
+    const mitra = createClient({ appId: APP_ID, apiUrl: API_URL });
+
+    mitra.auth.signOut();
+
+    expect(storage._store['mitra-session']).toBe(stored);
+  });
+
+  it('should leave the legacy refresh token of the shared session when a tab session signs out', () => {
+    const stored = JSON.stringify({ refreshToken: appScopedRefreshToken });
+    storage._store['mitra-session'] = stored;
+    mockSessionStorage()._store[STORAGE_KEY] = JSON.stringify({
+      user: { id: 'u2', tenantId: 't1', email: 'tab@test.com', name: null },
+      token: 'tab-access-token',
+      refreshToken: fakeJwt({ app_id: APP_ID, sub: 'u2' }),
+    });
+    const mitra = createClient({ appId: APP_ID, apiUrl: API_URL });
+
+    mitra.auth.signOut();
+
+    expect(storage._store['mitra-session']).toBe(stored);
+  });
+
+  it('should leave a legacy entry it cannot parse on sign-out', () => {
+    storage._store['mitra-session'] = 'not-json';
+    const mitra = createClient({ appId: APP_ID, apiUrl: API_URL });
+
+    expect(() => mitra.auth.signOut()).not.toThrow();
+    expect(storage._store['mitra-session']).toBe('not-json');
   });
 
   it('should keep the legacy bridge cleared after a late proactive refresh response', async () => {

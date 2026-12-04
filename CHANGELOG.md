@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- `signOut()` also removes the refresh token that the deprecated `mitra-interactions-sdk` keeps in
+  `localStorage` (`mitra-session`), which stayed there after the sign-out. The sign-out of a tab
+  session leaves it, as it does the shared session.
+
 ## 1.9.0-beta.5
 
 The queue with the session's open, the live channel that reconnects on every drop and the
