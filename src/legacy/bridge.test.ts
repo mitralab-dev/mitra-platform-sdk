@@ -337,6 +337,40 @@ describe('LegacySessionBridge', () => {
     expect(storage._store['mitra-session']).toBe(stored);
   });
 
+  it('should remove only the legacy refresh token when IAM refuses the renewal', async () => {
+    storage._store['mitra-session'] = JSON.stringify({
+      baseURL: LEGACY_URL,
+      refreshToken: appScopedRefreshToken,
+    });
+    storage._store[STORAGE_KEY] = JSON.stringify({
+      user: { id: 'u1', tenantId: 't1', email: 'user@test.com', name: null },
+      token: 'native-access-token',
+      refreshToken: appScopedRefreshToken,
+    });
+    const mitra = createClient({ appId: APP_ID, apiUrl: API_URL });
+    mockFetchSequence([{ body: { message: 'Invalid refresh' }, status: 401 }]);
+
+    await expect(mitra.auth.refreshSession()).resolves.toBe(false);
+
+    expect(JSON.parse(storage._store['mitra-session'])).toEqual({ baseURL: LEGACY_URL });
+  });
+
+  it('should keep the legacy refresh token when the renewal fails for a while', async () => {
+    const stored = JSON.stringify({ refreshToken: appScopedRefreshToken });
+    storage._store['mitra-session'] = stored;
+    storage._store[STORAGE_KEY] = JSON.stringify({
+      user: { id: 'u1', tenantId: 't1', email: 'user@test.com', name: null },
+      token: 'native-access-token',
+      refreshToken: appScopedRefreshToken,
+    });
+    const mitra = createClient({ appId: APP_ID, apiUrl: API_URL });
+    mockFetchSequence([{ body: { message: 'Unavailable' }, status: 503 }]);
+
+    await expect(mitra.auth.refreshSession()).resolves.toBe(false);
+
+    expect(storage._store['mitra-session']).toBe(stored);
+  });
+
   it('should leave a legacy entry it cannot parse on sign-out', () => {
     storage._store['mitra-session'] = 'not-json';
     const mitra = createClient({ appId: APP_ID, apiUrl: API_URL });
