@@ -2,11 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 1.9.0
+
+Stable release of the 1.9.0-beta line, with `@mitralab.io/sdk-core@0.3.13`. An app on 1.8.7 gets
+everything below and in the beta sections.
 
 - `signOut()` also removes the refresh token that the deprecated `mitra-interactions-sdk` keeps in
   `localStorage` (`mitra-session`), which stayed there after the sign-out. The sign-out of a tab
   session leaves it, as it does the shared session.
+- Includes the sign-in through an identity connection, inside the host system's iframe
+  (1.9.0-beta.0, #189/#190) and by redirect with PKCE (1.9.0-beta.1, #197/#198), and the single
+  sign-in screen `signInWithAuthPage()` (1.9.0-beta.2, #203/#204). All of them are optional: an app
+  that does not call them signs in as before.
+- Includes `client.files` (1.9.0-beta.2, #200/#205) and, from sdk-core 0.3.11 to 0.3.13, the turn
+  state, the chat's own instructions and the `GOOGLE` provider (1.9.0-beta.3 and 1.9.0-beta.4).
+- Behavior changes for an app that uses `agentTasks` sessions, from 1.9.0-beta.4 and
+  1.9.0-beta.5: a running turn's live channel reconnects on every drop; a session opened by
+  `taskId` goes `idle` only after the box's `stateSent`; `history` keeps the subagent's rows and
+  the page counts only the chat's own rows (`count=root`).
 
 ## 1.9.0-beta.5
 
