@@ -280,14 +280,38 @@ describe('BrowserAgentTaskEventSource', () => {
     connection.close();
   });
 
-  it('refuses both transports when proactive refresh cannot provide a token', async () => {
+  it('refuses both transports when there is no session', async () => {
     const sessionAuth = auth();
     sessionAuth.ensureFreshSession.mockResolvedValue(false);
+    sessionAuth.accessToken = null;
     const source = new BrowserAgentTaskEventSource(sessionAuth, 'https://api.mitra.io');
 
     await expect(source.open('task-1', observer(), undefined, 'websocket')).rejects.toThrow(
       'fresh authenticated app session'
     );
+    await expect(source.open('task-1', observer(), undefined, 'http')).rejects.toThrow(
+      'fresh authenticated app session'
+    );
     expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('opens with the token in hand when the refresh failed for the network', async () => {
+    // Offline past the token's lifetime the refresh fails and keeps the session: the open then
+    // fails for the network too, which the core asks again, instead of failing the message.
+    const sessionAuth = auth();
+    sessionAuth.ensureFreshSession.mockResolvedValue(false);
+    const source = new BrowserAgentTaskEventSource(sessionAuth, 'https://api.mitra.io');
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))));
+
+    await expect(source.open('task-1', observer(), undefined, 'http')).rejects.toBeInstanceOf(TypeError);
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.mitra.io/copilot/api/v1/tasks/task-1/events',
+      expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer app-access' }) })
+    );
+
+    const connection = await source.open('task-1', observer(), undefined, 'websocket');
+    expect(FakeWebSocket.instances[0].url).toContain('token=app-access');
+    connection.close();
   });
 });

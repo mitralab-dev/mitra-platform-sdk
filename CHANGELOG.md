@@ -2,6 +2,35 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+Needs `@mitralab.io/sdk-core` with `retryUnanswered`.
+
+- Fixed: a chat never sent a message while `navigator.onLine` stayed `false` with the network up
+  (Chrome on Mac after a VPN toggle): the SDK held every message until an `online` event that
+  never came, and a reload did not help. The browser's offline flag no longer stops a send: the
+  message always goes out at once and, only when the network does not answer, waits and tries
+  again.
+
+### Behavior changes
+
+- `send` returns the message id also while the browser says it is offline, instead of
+  `undefined`.
+- A message whose request got no response (task creation, channel, history read or `/inputs`)
+  tries again after 2, 5, 10, 20 and 40 s, and at once on the `online` event; before, only
+  `/inputs` did, and the steps before it failed the message at once. With the browser saying
+  online it gives up after those five waits; with it saying offline it keeps trying every 40 s
+  instead of waiting only for the `online` event, while its session is open: one the core still
+  sends after its session closed gives up after the five waits, as online. It goes out once. The five waits count apart
+  for the steps before the message leaves (task, channel, history) and for its `POST /inputs`, so
+  a message can wait up to ten times, and `attempt` starts again at 1 when `/inputs` fails.
+- `inputUnsent` always carries `retryInMs`, and `attempt` starts at 1: the `attempt: 0` frame with
+  `The browser is offline.` is gone. `waitingForOnline` now only says the browser says offline.
+- The Copilot stream opens with the token in hand when its refresh fails but keeps the session
+  (network, IAM down), as REST requests do, instead of failing with `A fresh authenticated app
+  session is required`: offline past the token's lifetime the message kept failing there. With
+  no session it still fails that way.
+
 ## 1.9.1
 
 With `@mitralab.io/sdk-core@0.3.14` (#228).
