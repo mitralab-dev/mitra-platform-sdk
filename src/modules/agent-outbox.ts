@@ -64,7 +64,12 @@ class Retries {
   /** Ends the current wait, if any. */
   wake: () => void = () => undefined;
 
-  constructor(public readonly taskId: string) {}
+  // The `POST /inputs` itself: a try that reached the server and lost its response would write the
+  // message twice, so it keeps the five waits even while the browser says offline.
+  constructor(
+    public readonly taskId: string,
+    readonly writes = false,
+  ) {}
 }
 
 function neverSent(pending: number): Error {
@@ -129,7 +134,7 @@ export class AgentInputOutbox {
 
   async sendInput(taskId: string, input: AgentTaskInput): Promise<void> {
     if (input.type !== 'message') return this.tasks.sendInput(taskId, input);
-    const retries = new Retries(taskId);
+    const retries = new Retries(taskId, true);
     try {
       for (;;) {
         try {
@@ -192,7 +197,7 @@ export class AgentInputOutbox {
     const waitingForOnline = this.network.isOffline();
     // A session closed while its channel opened offline hands the message to `sendInput` after
     // `abandon` ran, so nothing would ever end those waits: with no session left, the bound holds.
-    if (!waitingForOnline || !this.heard(retries.taskId)) retries.boundedFailures += 1;
+    if (!waitingForOnline || retries.writes || !this.heard(retries.taskId)) retries.boundedFailures += 1;
     if (retries.boundedFailures > OUTBOX_DELAYS_MS.length) return false;
     const retryInMs = OUTBOX_DELAYS_MS[Math.min(retries.attempts, OUTBOX_DELAYS_MS.length) - 1];
     this.announce(retries.taskId, {

@@ -664,4 +664,24 @@ describe('agent input outbox', () => {
     expect(session.status).toBe('idle');
     session.close();
   });
+
+  it('gives up on /inputs after the bounded backoff even while the browser says offline', async () => {
+    // Each POST reaches the server and loses its response: trying past the bound would write the
+    // message again on every try, and the session hears the task the whole time.
+    vi.stubGlobal('navigator', { onLine: false });
+    const inputs = copilot([networkLost]);
+    const { session, errors } = await openSession();
+    vi.useFakeTimers();
+
+    session.send('hello');
+    await vi.advanceTimersByTimeAsync(0);
+    for (const delayMs of OUTBOX_DELAYS_MS) await vi.advanceTimersByTimeAsync(delayMs);
+    await vi.advanceTimersByTimeAsync(OUTBOX_DELAYS_MS.at(-1)! * 3);
+
+    expect(inputs).toHaveBeenCalledTimes(OUTBOX_DELAYS_MS.length + 1);
+    expect(errors).toEqual([{
+      error: `Failed to send Agent prompt: Agent prompt was not sent after ${OUTBOX_DELAYS_MS.length + 1} attempts: Failed to fetch`,
+    }]);
+    session.close();
+  });
 });

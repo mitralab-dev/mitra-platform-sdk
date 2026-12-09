@@ -19,9 +19,12 @@ With `@mitralab.io/sdk-core@0.3.15`.
 - A message whose request got no response (channel, history read or `/inputs`)
   tries again after 2, 5, 10, 20 and 40 s, and at once on the `online` event; before, only
   `/inputs` did, and the steps before it failed the message at once. With the browser saying
-  online it gives up after those five waits; with it saying offline it keeps trying every 40 s
-  instead of waiting only for the `online` event, while its session is open: one the core still
-  sends after its session closed gives up after the five waits, as online. It goes out once. The five waits count apart
+  online it gives up after those five waits; with it saying offline the steps before the message
+  leaves keep trying every 40 s instead of waiting only for the `online` event, while its session
+  is open: one the core still sends after its session closed gives up after the five waits, as
+  online. The `POST /inputs` always gives up after the five waits, since a try that reached the
+  server and lost its response would write the message twice; before, offline, it waited for the
+  `online` event. Task creation is not retried. It goes out once. The five waits count apart
   for the steps before the message leaves (channel, history) and for its `POST /inputs`, so
   a message can wait up to ten times, and `attempt` starts again at 1 when `/inputs` fails.
 - `inputUnsent` always carries `retryInMs`, and `attempt` starts at 1: the `attempt: 0` frame with
