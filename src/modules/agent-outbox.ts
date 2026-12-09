@@ -64,7 +64,7 @@ class Retries {
   /** Ends the current wait, if any. */
   wake: () => void = () => undefined;
 
-  constructor(public taskId: string | null) {}
+  constructor(public readonly taskId: string) {}
 }
 
 function neverSent(pending: number): Error {
@@ -81,7 +81,7 @@ interface Hearer {
 
 /**
  * The one pace of retries for a message whose request got no response: the core asks it for the
- * steps before the message leaves (task, channel, history), through `retryUnanswered`, and the
+ * steps before the message leaves (channel, history), through `retryUnanswered`, and the
  * outbox for the message's own request, which the core sends by REST. The core's `send()` awaits
  * the promise, so the turn it started stays open while the prompt waits; what the app sees
  * meanwhile comes through the session's `raw` event as `inputUnsent` and `inputSent` frames, and
@@ -109,9 +109,8 @@ export class AgentInputOutbox {
     }
   }
 
-  // A new chat has no task id until its creation got through, and its session hears it then.
-  private heard(taskId: string | null): boolean {
-    return !taskId || [...this.hearers].some((hearer) => hearer.taskId() === taskId);
+  private heard(taskId: string): boolean {
+    return [...this.hearers].some((hearer) => hearer.taskId() === taskId);
   }
 
   /** The core's `retryUnanswered`: one pace per message, held only while it waits. */
@@ -119,8 +118,6 @@ export class AgentInputOutbox {
     let retries: Retries | undefined;
     return async ({ taskId, error }, signal) => {
       retries ??= new Retries(taskId);
-      // A new chat has its task id only once its creation got through.
-      retries.taskId = taskId;
       this.held.add(retries);
       try {
         return await this.next(retries, error, signal);
@@ -192,13 +189,11 @@ export class AgentInputOutbox {
     if (!waitingForOnline || !this.heard(retries.taskId)) retries.boundedFailures += 1;
     if (retries.boundedFailures > OUTBOX_DELAYS_MS.length) return false;
     const retryInMs = OUTBOX_DELAYS_MS[Math.min(retries.attempts, OUTBOX_DELAYS_MS.length) - 1];
-    if (retries.taskId) {
-      this.announce(retries.taskId, {
-        type: 'inputUnsent',
-        payload: { attempt: retries.attempts, reason: reasonOf(cause), waitingForOnline, retryInMs },
-        timestamp: Date.now(),
-      });
-    }
+    this.announce(retries.taskId, {
+      type: 'inputUnsent',
+      payload: { attempt: retries.attempts, reason: reasonOf(cause), waitingForOnline, retryInMs },
+      timestamp: Date.now(),
+    });
     await new Promise<void>((resolve) => {
       const wake = () => {
         globalThis.clearTimeout(timer);
