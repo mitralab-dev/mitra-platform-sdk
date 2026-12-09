@@ -10,8 +10,9 @@ With `@mitralab.io/sdk-core@0.3.14` (#228).
   turn) shows its card again in `history`, with the box's state, ahead of the oldest row, when the
   box sends `opening` (mitralab-dev/mitra-sandbox#906); the row `loadOlder` brings takes its place,
   with no second card.
-- `AgentTurnEvent` gains the optional `wakeId` and `AgentTurnEndedEvent` the optional
-  `backgroundAfter`.
+- The turn hook event that the server delivers to the app's Server Function (`AgentTurnEvent`
+  from `@mitralab.io/sdk-core`, not re-exported here) gains the optional `wakeId`, and its ended
+  event the optional `backgroundAfter`. The session's `turnEnd` is unchanged.
 
 ### Behavior changes
 
