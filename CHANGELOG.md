@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.9.1
+
+With `@mitralab.io/sdk-core@0.3.14` (#228).
+
+- A subagent still running whose spawn row is older than the page a reopen loads (F5 in a long
+  turn) shows its card again in `history`, with the box's state, ahead of the oldest row, when the
+  box sends `opening` (mitralab-dev/mitra-sandbox#906); the row `loadOlder` brings takes its place,
+  with no second card.
+- The turn hook event that the server delivers to the app's Server Function (`AgentTurnEvent`
+  from `@mitralab.io/sdk-core`, not re-exported here) gains the optional `wakeId`, and its ended
+  event the optional `backgroundAfter`. The session's `turnEnd` is unchanged.
+
+### Behavior changes
+
+- `steerQueueItem`, `removeQueueItem`, `editQueueItem` and `resumeQueue` called while a turn runs
+  and its channel reconnects wait for the channel and go out on it, in the order they were called,
+  and only in that same turn, instead of failing at once with "the box channel is not connected
+  right now". A reconnect that gives up or a turn that ends during the wait leaves that error.
+- The direct channel's redial emits `channelConnected` only once the new wire takes input.
+- A tool call heard live whose row a later `loadOlder` brings keeps the subagent state the session
+  heard when the Copilot had not recorded it yet, instead of the row's older one.
+
 ## 1.9.0
 
 Stable release of the 1.9.0-beta line, with `@mitralab.io/sdk-core@0.3.13`. An app on 1.8.7 gets
