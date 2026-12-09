@@ -135,14 +135,8 @@ export class AgentInputOutbox {
         try {
           await this.tasks.sendInput(taskId, input);
         } catch (error) {
-          // Abandoned while the request was out: already reported.
-          if (retries.abandoned) throw retries.abandoned;
-          if (!sendGotNoResponse(error)) throw error;
-          this.held.add(retries);
-          if (await this.next(retries, error)) continue;
-          throw retries.abandoned ?? new Error(
-            `Agent prompt was not sent after ${retries.attempts} attempts: ${reasonOf(error)}`
-          );
+          await this.waitToRetry(retries, error);
+          continue;
         }
         if (retries.abandoned) throw retries.abandoned;
         if (retries.attempts > 0) {
@@ -157,6 +151,18 @@ export class AgentInputOutbox {
     } finally {
       this.held.delete(retries);
     }
+  }
+
+  /** Resolves when the prompt should go out again, throws when it gives up. */
+  private async waitToRetry(retries: Retries, error: unknown): Promise<void> {
+    // Abandoned while the request was out: already reported.
+    if (retries.abandoned) throw retries.abandoned;
+    if (!sendGotNoResponse(error)) throw error;
+    this.held.add(retries);
+    if (await this.next(retries, error)) return;
+    throw retries.abandoned ?? new Error(
+      `Agent prompt was not sent after ${retries.attempts} attempts: ${reasonOf(error)}`
+    );
   }
 
   /** The session is closing: a prompt still waiting is reported, never dropped in silence. */
