@@ -13,9 +13,9 @@ import { BrowserAgentTaskEventSource } from './agent-session';
 /**
  * Composes Core's Agent lifecycle with the browser boundary. Core owns the direct channel to
  * the chat's box, message and interrupt included; this SDK supplies the Copilot stream Core
- * falls back to and the outbox, the pace at which a prompt whose request got no response tries
- * again: the steps Core takes before the prompt leaves, and the prompt Core sends by REST. The
- * public REST primitive stays plain, so a direct `sendInput` fails as it always did.
+ * falls back to and the outbox, the pace at which the steps Core takes before a prompt leaves try
+ * again when their request got no response. The prompt's own `POST /inputs` goes out once and
+ * fails as it always did, as does a direct `sendInput`.
  *
  * `channelHttpClient` asks the Copilot for the channel. It carries no global `onError`: a chat
  * whose box cannot be had falls back and says so with `channelDeclined`, which is not an error
@@ -28,12 +28,11 @@ export function createBrowserAgentTasksModule(
   channelHttpClient: HttpClient = httpClient
 ): AgentTasksWithSessions {
   const tasks = createAgentTasksModule(httpClient, coreErrors);
-  const outbox = new AgentInputOutbox(tasks);
+  const outbox = new AgentInputOutbox();
   const manager = createAgentTaskSessionManager({
     tasks: {
       ...tasks,
       channel: createAgentTasksModule(channelHttpClient, coreErrors).channel,
-      sendInput: (taskId, input) => outbox.sendInput(taskId, input),
     },
     eventSource: new BrowserAgentTaskEventSource(auth, apiUrl),
     directChannel: { apiUrl },

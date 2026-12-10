@@ -183,36 +183,6 @@ describe('agent input outbox', () => {
     for (const listener of [...onlineListeners]) listener();
   };
 
-  it('keeps a prompt whose request got no response and sends it once when the browser says the network is back', async () => {
-    // Tester, 2026-09-13: send() failed with "Failed to send Agent prompt: Failed to fetch" and
-    // the message was gone. Here the browser still says it is online, so the request goes out
-    // and is what fails; the `online` event is the earliest of the two retry triggers.
-    const inputs = copilot([networkLost, accepted]);
-    const { session, errors, raws } = await openSession();
-
-    session.send('hello');
-    await vi.waitFor(() => expect(inputs).toHaveBeenCalledTimes(1));
-
-    expect(errors).toEqual([]);
-    expect(outboxEvents(raws)).toEqual([{
-      type: 'inputUnsent',
-      payload: { attempt: 1, reason: 'Failed to fetch', waitingForOnline: false, retryInMs: OUTBOX_DELAYS_MS[0] },
-    }]);
-    // The turn is held, not failed: the prompt is still on its way.
-    expect(session.status).toBe('streaming');
-    expect(onlineListeners).toHaveLength(1);
-
-    for (const listener of onlineListeners) listener();
-    await vi.waitFor(() => expect(inputs).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(outboxEvents(raws).at(-1)).toEqual({
-      type: 'inputSent',
-      payload: { attempts: 2 },
-    }));
-    expect(errors).toEqual([]);
-    expect(onlineListeners).toHaveLength(0);
-    session.close();
-  });
-
   it('does not retry a prompt the server answered with an error', async () => {
     const inputs = copilot([rejected]);
     const { session, errors, raws } = await openSession();
@@ -226,21 +196,6 @@ describe('agent input outbox', () => {
     expect(inputs).toHaveBeenCalledTimes(1);
     expect(outboxEvents(raws)).toEqual([]);
     session.close();
-  });
-
-  it('says so when the session closes with a prompt still unsent', async () => {
-    copilot([networkLost]);
-    const { session, errors, raws } = await openSession();
-    session.send('hello');
-    await vi.waitFor(() => expect(outboxEvents(raws)).toHaveLength(1));
-
-    session.close();
-
-    expect(errors).toEqual([{
-      code: 'INPUT_UNSENT',
-      error: expect.stringContaining('never sent'),
-    }]);
-    expect(onlineListeners).toHaveLength(0);
   });
 
   it('sends at once while the browser says offline with the network up', async () => {
@@ -387,38 +342,6 @@ describe('agent input outbox', () => {
       expect(inputs).not.toHaveBeenCalled();
     });
 
-    it('stops after the bounded waits a prompt the core hands over after its session closed', async () => {
-      // The session closes while its channel opens offline: the core still sends the prompt once by
-      // REST, after `abandon` ran, so no session is left to end its waits. The open session's case,
-      // unbounded, is 'tries again on a timer with no `online` event, without giving up'.
-      copilot([accepted]);
-      const { session } = await openSession();
-      vi.useFakeTimers();
-      goOffline();
-      // The first request of the channel's opening stays out until the session closed.
-      let failOpening: () => void = () => undefined;
-      vi.mocked(fetch).mockImplementationOnce(() => new Promise((_resolve, reject) => {
-        failOpening = () => reject(new TypeError('Failed to fetch'));
-      }));
-      const inputRequests = () => vi.mocked(fetch).mock.calls
-        .filter(([url]) => String(url).includes('/inputs')).length;
-
-      const waiting = session.sendAndWait('hello').catch((error: Error) => error.message);
-      await vi.advanceTimersByTimeAsync(0);
-      session.close();
-      failOpening();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(inputRequests()).toBe(1);
-
-      for (const [index, delayMs] of OUTBOX_DELAYS_MS.entries()) {
-        await vi.advanceTimersByTimeAsync(delayMs);
-        expect(inputRequests()).toBe(index + 2);
-      }
-      await expect(waiting).resolves.toBe('Agent task session is closed.');
-      await vi.advanceTimersByTimeAsync(10 * OUTBOX_DELAYS_MS.at(-1)!);
-      expect(inputRequests()).toBe(OUTBOX_DELAYS_MS.length + 1);
-      expect(onlineListeners).toHaveLength(0);
-    });
   });
 
   describe('on the direct channel', () => {
@@ -638,50 +561,27 @@ describe('agent input outbox', () => {
     session.close();
   });
 
-  it('retries on a bounded backoff when the browser does not say it is offline, then gives up', async () => {
-    vi.stubGlobal('navigator', {});
-    const inputs = copilot([networkLost]);
+  it.each([
+    ['online', true],
+    ['offline', false],
+  ])('sends a prompt whose POST /inputs lost its response once, and fails it, with the browser saying %s', async (_label, onLine) => {
+    // The server took the write and only its response was lost: the Copilot does not dedupe by
+    // `clientMessageId`, so any retry would write the message twice (Standard #5).
+    vi.stubGlobal('navigator', { onLine });
+    const inputs = copilot([networkLost, accepted]);
     const { session, errors, raws } = await openSession();
     vi.useFakeTimers();
 
-    session.send('hello');
+    const failure = session.sendAndWait('hello').catch((error: Error) => error.message);
     await vi.advanceTimersByTimeAsync(0);
+
+    await expect(failure).resolves.toBe('Failed to fetch');
+    expect(errors).toEqual([{ error: 'Failed to send Agent prompt: Failed to fetch' }]);
+    goOnline();
+    await vi.advanceTimersByTimeAsync(10 * OUTBOX_DELAYS_MS.at(-1)!);
     expect(inputs).toHaveBeenCalledTimes(1);
-
-    for (const [index, delayMs] of OUTBOX_DELAYS_MS.entries()) {
-      expect(outboxEvents(raws).at(-1)).toEqual({
-        type: 'inputUnsent',
-        payload: { attempt: index + 1, reason: 'Failed to fetch', waitingForOnline: false, retryInMs: delayMs },
-      });
-      expect(errors).toEqual([]);
-      await vi.advanceTimersByTimeAsync(delayMs);
-      expect(inputs).toHaveBeenCalledTimes(index + 2);
-    }
-
-    expect(errors).toEqual([{
-      error: `Failed to send Agent prompt: Agent prompt was not sent after ${OUTBOX_DELAYS_MS.length + 1} attempts: Failed to fetch`,
-    }]);
-    expect(session.status).toBe('idle');
-    session.close();
-  });
-
-  it('gives up on /inputs after the bounded backoff even while the browser says offline', async () => {
-    // Each POST reaches the server and loses its response: trying past the bound would write the
-    // message again on every try, and the session hears the task the whole time.
-    vi.stubGlobal('navigator', { onLine: false });
-    const inputs = copilot([networkLost]);
-    const { session, errors } = await openSession();
-    vi.useFakeTimers();
-
-    session.send('hello');
-    await vi.advanceTimersByTimeAsync(0);
-    for (const delayMs of OUTBOX_DELAYS_MS) await vi.advanceTimersByTimeAsync(delayMs);
-    await vi.advanceTimersByTimeAsync(OUTBOX_DELAYS_MS.at(-1)! * 3);
-
-    expect(inputs).toHaveBeenCalledTimes(OUTBOX_DELAYS_MS.length + 1);
-    expect(errors).toEqual([{
-      error: `Failed to send Agent prompt: Agent prompt was not sent after ${OUTBOX_DELAYS_MS.length + 1} attempts: Failed to fetch`,
-    }]);
+    expect(outboxEvents(raws)).toEqual([]);
+    expect(onlineListeners).toHaveLength(0);
     session.close();
   });
 });

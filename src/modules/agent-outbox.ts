@@ -1,10 +1,4 @@
-import type {
-  AgentTaskEvent,
-  AgentTaskInput,
-  AgentTaskSession,
-  AgentTasksModule,
-  AgentUnansweredRetry,
-} from '@mitralab.io/sdk-core';
+import type { AgentTaskEvent, AgentTaskSession, AgentUnansweredRetry } from '@mitralab.io/sdk-core';
 
 /**
  * Waits between retries of a message whose request got no response. While the browser does not
@@ -39,17 +33,6 @@ export const browserNetwork: OutboxNetwork = {
   },
 };
 
-/**
- * `fetch` rejects with a TypeError when no response came back at all. Every other failure
- * either carries the server's answer (`MitraApiError`) or never left this SDK, and neither is
- * retried: a prompt the server refused would be refused again, and one it accepted would be
- * sent twice. The TypeError still covers the request that reached the server and lost its
- * response on the way back; only a server-side idempotency key could make that retry safe.
- */
-function sendGotNoResponse(error: unknown): boolean {
-  return error instanceof TypeError;
-}
-
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -57,19 +40,14 @@ function reasonOf(error: unknown): string {
 /** One message's retries, from its first request that got no response until it settles. */
 class Retries {
   attempts = 0;
-  // Failures while the browser says offline count toward the bound only once no session hears.
+  // Only failures while the browser says online count toward the bound.
   boundedFailures = 0;
   /** Set when the session closed with the message still unsent. */
   abandoned: Error | null = null;
   /** Ends the current wait, if any. */
   wake: () => void = () => undefined;
 
-  // The `POST /inputs` itself: a try that reached the server and lost its response would write the
-  // message twice, so it keeps the five waits even while the browser says offline.
-  constructor(
-    public readonly taskId: string,
-    readonly writes = false,
-  ) {}
+  constructor(public readonly taskId: string) {}
 }
 
 function neverSent(pending: number): Error {
@@ -86,21 +64,18 @@ interface Hearer {
 
 /**
  * The one pace of retries for a message whose request got no response: the core asks it for the
- * steps before the message leaves (channel, history), through `retryUnanswered`, and the
- * outbox for the message's own request, which the core sends by REST. The core's `send()` awaits
- * the promise, so the turn it started stays open while the prompt waits; what the app sees
- * meanwhile comes through the session's `raw` event as `inputUnsent` and `inputSent` frames, and
- * as an `error` frame if the session closes first. Nothing here changes the message: the retry
- * is the same request again.
+ * steps before the message leaves (channel, history), through `retryUnanswered`. The message's
+ * own `POST /inputs` is never retried: a try that reached the server and lost its response would
+ * write the message twice, since the Copilot does not dedupe by `clientMessageId`. The core's
+ * `send()` awaits the wait, so the turn it started stays open meanwhile; what the app sees comes
+ * through the session's `raw` event as `inputUnsent` frames, and as an `error` frame if the
+ * session closes first. Nothing here changes the message: the retry is the same request again.
  */
 export class AgentInputOutbox {
   private readonly held = new Set<Retries>();
   private readonly hearers = new Set<Hearer>();
 
-  constructor(
-    private readonly tasks: AgentTasksModule,
-    private readonly network: OutboxNetwork = browserNetwork
-  ) {}
+  constructor(private readonly network: OutboxNetwork = browserNetwork) {}
 
   /** Returns the way to stop hearing. */
   listen(hearer: Hearer): () => void {
@@ -112,10 +87,6 @@ export class AgentInputOutbox {
     for (const hearer of this.hearers) {
       if (hearer.taskId() === taskId) hearer.hear(event);
     }
-  }
-
-  private heard(taskId: string): boolean {
-    return [...this.hearers].some((hearer) => hearer.taskId() === taskId);
   }
 
   /** The core's `retryUnanswered`: one pace per message, held only while it waits. */
@@ -130,44 +101,6 @@ export class AgentInputOutbox {
         this.held.delete(retries);
       }
     };
-  }
-
-  async sendInput(taskId: string, input: AgentTaskInput): Promise<void> {
-    if (input.type !== 'message') return this.tasks.sendInput(taskId, input);
-    const retries = new Retries(taskId, true);
-    try {
-      for (;;) {
-        try {
-          await this.tasks.sendInput(taskId, input);
-        } catch (error) {
-          await this.waitToRetry(retries, error);
-          continue;
-        }
-        if (retries.abandoned) throw retries.abandoned;
-        if (retries.attempts > 0) {
-          this.announce(taskId, {
-            type: 'inputSent',
-            payload: { attempts: retries.attempts + 1 },
-            timestamp: Date.now(),
-          });
-        }
-        return;
-      }
-    } finally {
-      this.held.delete(retries);
-    }
-  }
-
-  /** Resolves when the prompt should go out again, throws when it gives up. */
-  private async waitToRetry(retries: Retries, error: unknown): Promise<void> {
-    // Abandoned while the request was out: already reported.
-    if (retries.abandoned) throw retries.abandoned;
-    if (!sendGotNoResponse(error)) throw error;
-    this.held.add(retries);
-    if (await this.next(retries, error)) return;
-    throw retries.abandoned ?? new Error(
-      `Agent prompt was not sent after ${retries.attempts} attempts: ${reasonOf(error)}`
-    );
   }
 
   /** The session is closing: a prompt still waiting is reported, never dropped in silence. */
@@ -195,9 +128,8 @@ export class AgentInputOutbox {
     if (retries.abandoned || signal?.aborted) return false;
     retries.attempts += 1;
     const waitingForOnline = this.network.isOffline();
-    // A session closed while its channel opened offline hands the message to `sendInput` after
-    // `abandon` ran, so nothing would ever end those waits: with no session left, the bound holds.
-    if (!waitingForOnline || retries.writes || !this.heard(retries.taskId)) retries.boundedFailures += 1;
+    // The core asks only while the session is open, and its close aborts the wait.
+    if (!waitingForOnline) retries.boundedFailures += 1;
     if (retries.boundedFailures > OUTBOX_DELAYS_MS.length) return false;
     const retryInMs = OUTBOX_DELAYS_MS[Math.min(retries.attempts, OUTBOX_DELAYS_MS.length) - 1];
     this.announce(retries.taskId, {
