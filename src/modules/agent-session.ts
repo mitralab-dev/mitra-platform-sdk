@@ -130,10 +130,13 @@ export class BrowserAgentTaskEventSource implements AgentTaskEventSource {
     };
   }
 
+  // A refresh that failed for the network keeps the session and its token, and the open goes on
+  // with it, as every REST request does: offline it then fails for the network, which the core
+  // asks again, instead of an error that fails the message; online the 401 refreshes once more.
   private async requireFreshToken(): Promise<string> {
-    const fresh = await this.auth.ensureFreshSession();
+    await this.auth.ensureFreshSession();
     const token = this.auth.accessToken;
-    if (!fresh || !token) {
+    if (!token) {
       throw new Error('A fresh authenticated app session is required for Agent streaming.');
     }
     return token;

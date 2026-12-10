@@ -1,16 +1,12 @@
-import type {
-  AgentTaskEvent,
-  AgentTaskInput,
-  AgentTaskSession,
-  AgentTasksModule,
-  AgentTurnResult,
-} from '@mitralab.io/sdk-core';
+import type { AgentTaskEvent, AgentTaskSession, AgentUnansweredRetry } from '@mitralab.io/sdk-core';
 
 /**
- * Waits between retries of a prompt whose request got no response, while the browser does not
- * say it is offline. Bounded: past the list the prompt fails the way it always did. When the
- * browser does say it is offline, the prompt waits for the `online` event instead, however
- * long that takes: retrying into a network that is known to be down burns attempts for nothing.
+ * Waits between retries of a message whose request got no response. While the browser does not
+ * say it is offline the list is also the bound: past it the message fails the way it always did.
+ * While it does say so and a session still hears the message, it keeps trying on the last wait,
+ * however long that takes: `navigator.onLine` can stay false with the network up (Chrome on Mac
+ * after a VPN toggle, 2026-12-09), so it never stops an attempt. The `online` event tries again
+ * at once.
  */
 export const OUTBOX_DELAYS_MS: readonly number[] = [2_000, 5_000, 10_000, 20_000, 40_000];
 
@@ -37,35 +33,21 @@ export const browserNetwork: OutboxNetwork = {
   },
 };
 
-/**
- * `fetch` rejects with a TypeError when no response came back at all. Every other failure
- * either carries the server's answer (`MitraApiError`) or never left this SDK, and neither is
- * retried: a prompt the server refused would be refused again, and one it accepted would be
- * sent twice. The TypeError still covers the request that reached the server and lost its
- * response on the way back; only a server-side idempotency key could make that retry safe.
- */
-function sendGotNoResponse(error: unknown): boolean {
-  return error instanceof TypeError;
-}
-
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-interface HeldPrompt {
-  readonly input: AgentTaskInput;
-  attempts: number;
-  resolve(): void;
-  reject(error: Error): void;
-  /** Disarms whatever would trigger the next retry. */
-  disarm(): void;
-}
+/** One message's retries, from its first request that got no response until it settles. */
+class Retries {
+  attempts = 0;
+  // Only failures while the browser says online count toward the bound.
+  boundedFailures = 0;
+  /** Set when the session closed with the message still unsent. */
+  abandoned: Error | null = null;
+  /** Ends the current wait, if any. */
+  wake: () => void = () => undefined;
 
-/** A prompt that has not entered the core yet: the browser said it was offline when it was sent. */
-interface GatedPrompt {
-  resolve(): void;
-  reject(error: Error): void;
-  disarm(): void;
+  constructor(public readonly taskId: string) {}
 }
 
 function neverSent(pending: number): Error {
@@ -81,21 +63,19 @@ interface Hearer {
 }
 
 /**
- * Prompts whose request never got a response, kept per task until the network takes them or
- * the session gives up on them. The core's `send()` awaits the promise, so the turn it started
- * stays open while the prompt waits; what the app sees meanwhile comes through the session's
- * `raw` event as `inputUnsent` and `inputSent` frames, and as an `error` frame if the session
- * closes first. Nothing here changes the message: the retry is the same request again.
+ * The one pace of retries for a message whose request got no response: the core asks it for the
+ * steps before the message leaves (channel, history), through `retryUnanswered`. The message's
+ * own `POST /inputs` is never retried: a try that reached the server and lost its response would
+ * write the message twice, since the Copilot does not dedupe by `clientMessageId`. The core's
+ * `send()` awaits the wait, so the turn it started stays open meanwhile; what the app sees comes
+ * through the session's `raw` event as `inputUnsent` frames, and as an `error` frame if the
+ * session closes first. Nothing here changes the message: the retry is the same request again.
  */
 export class AgentInputOutbox {
-  private readonly held = new Map<string, HeldPrompt[]>();
-  private readonly gated = new Map<object, GatedPrompt[]>();
+  private readonly held = new Set<Retries>();
   private readonly hearers = new Set<Hearer>();
 
-  constructor(
-    private readonly tasks: AgentTasksModule,
-    private readonly network: OutboxNetwork = browserNetwork
-  ) {}
+  constructor(private readonly network: OutboxNetwork = browserNetwork) {}
 
   /** Returns the way to stop hearing. */
   listen(hearer: Hearer): () => void {
@@ -109,156 +89,68 @@ export class AgentInputOutbox {
     }
   }
 
-  async sendInput(taskId: string, input: AgentTaskInput): Promise<void> {
-    try {
-      await this.tasks.sendInput(taskId, input);
-    } catch (error) {
-      if (input.type !== 'message' || !sendGotNoResponse(error)) throw error;
-      await this.hold(taskId, input, error);
-    }
+  /** The core's `retryUnanswered`: one pace per message, held only while it waits. */
+  pace(): AgentUnansweredRetry {
+    let retries: Retries | undefined;
+    return async ({ taskId, error }, signal) => {
+      retries ??= new Retries(taskId);
+      this.held.add(retries);
+      try {
+        return await this.next(retries, error, signal);
+      } finally {
+        this.held.delete(retries);
+      }
+    };
   }
 
   /** The session is closing: a prompt still waiting is reported, never dropped in silence. */
   abandon(taskId: string): void {
-    const pending = this.held.get(taskId);
-    if (!pending?.length) return;
-    this.held.delete(taskId);
-    this.drop(taskId, pending);
-  }
-
-  /** True when the browser says there is no network at all. */
-  get offline(): boolean {
-    return this.network.isOffline();
+    const pending = [...this.held].filter((retries) => retries.taskId === taskId);
+    if (!pending.length) return;
+    const error = neverSent(pending.length);
+    this.announce(taskId, {
+      type: 'error',
+      payload: { code: 'INPUT_UNSENT', message: error.message },
+      timestamp: Date.now(),
+    });
+    for (const retries of pending) {
+      this.held.delete(retries);
+      retries.abandoned = error;
+      retries.wake();
+    }
   }
 
   /**
-   * Keeps a prompt out of the core until the browser reports the network is back, then hands it
-   * over through `deliver`. Prompts held for one session leave in the order they arrived. The
-   * promise settles when the prompt is handed over, or rejects if the session closes first.
+   * Waits for the message's next try: true when it is time, false when the bound is reached, the
+   * session gave up on it, or the signal aborted.
    */
-  holdUntilOnline(session: object, taskId: string | null, deliver: () => void): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const prompt: GatedPrompt = { resolve, reject, disarm: () => undefined };
-      this.gated.set(session, [...(this.gated.get(session) ?? []), prompt]);
-      if (taskId) {
-        this.announce(taskId, {
-          type: 'inputUnsent',
-          payload: { attempt: 0, reason: 'The browser is offline.', waitingForOnline: true },
-          timestamp: Date.now(),
-        });
-      }
-      const offOnline = this.network.onOnline(() => {
-        prompt.disarm();
-        const rest = (this.gated.get(session) ?? []).filter((candidate) => candidate !== prompt);
-        if (rest.length) this.gated.set(session, rest);
-        else this.gated.delete(session);
-        deliver();
-        resolve();
-      });
-      prompt.disarm = () => {
-        offOnline();
-        prompt.disarm = () => undefined;
-      };
-    });
-  }
-
-  /** The session is closing with prompts that never entered the core: same report as `abandon`. */
-  abandonGated(session: object, taskId: string | null): void {
-    const pending = this.gated.get(session);
-    if (!pending?.length) return;
-    this.gated.delete(session);
-    this.drop(taskId, pending);
-  }
-
-  private drop(taskId: string | null, pending: GatedPrompt[]): void {
-    const error = neverSent(pending.length);
-    if (taskId) {
-      this.announce(taskId, {
-        type: 'error',
-        payload: { code: 'INPUT_UNSENT', message: error.message },
-        timestamp: Date.now(),
-      });
-    }
-    for (const prompt of pending) {
-      prompt.disarm();
-      prompt.reject(error);
-    }
-  }
-
-  private hold(taskId: string, input: AgentTaskInput, cause: unknown): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const prompt: HeldPrompt = { input, attempts: 1, resolve, reject, disarm: () => undefined };
-      this.held.set(taskId, [...(this.held.get(taskId) ?? []), prompt]);
-      this.schedule(taskId, prompt, cause);
-    });
-  }
-
-  private schedule(taskId: string, prompt: HeldPrompt, cause: unknown): void {
+  private async next(retries: Retries, cause: unknown, signal?: AbortSignal): Promise<boolean> {
+    if (retries.abandoned || signal?.aborted) return false;
+    retries.attempts += 1;
     const waitingForOnline = this.network.isOffline();
-    const retryInMs = waitingForOnline ? undefined : OUTBOX_DELAYS_MS[prompt.attempts - 1];
-    if (!waitingForOnline && retryInMs === undefined) {
-      this.release(taskId, prompt);
-      prompt.reject(new Error(
-        `Agent prompt was not sent after ${prompt.attempts} attempts: ${reasonOf(cause)}`
-      ));
-      return;
-    }
-    this.announce(taskId, {
+    // The core asks only while the session is open, and its close aborts the wait.
+    if (!waitingForOnline) retries.boundedFailures += 1;
+    if (retries.boundedFailures > OUTBOX_DELAYS_MS.length) return false;
+    const retryInMs = OUTBOX_DELAYS_MS[Math.min(retries.attempts, OUTBOX_DELAYS_MS.length) - 1];
+    this.announce(retries.taskId, {
       type: 'inputUnsent',
-      payload: {
-        attempt: prompt.attempts,
-        reason: reasonOf(cause),
-        waitingForOnline,
-        ...(retryInMs === undefined ? {} : { retryInMs }),
-      },
+      payload: { attempt: retries.attempts, reason: reasonOf(cause), waitingForOnline, retryInMs },
       timestamp: Date.now(),
     });
-    const retry = () => {
-      prompt.disarm();
-      void this.retry(taskId, prompt);
-    };
-    const timer = retryInMs === undefined ? null : globalThis.setTimeout(retry, retryInMs);
-    const offOnline = this.network.onOnline(retry);
-    prompt.disarm = () => {
-      if (timer !== null) globalThis.clearTimeout(timer);
-      offOnline();
-      prompt.disarm = () => undefined;
-    };
-  }
-
-  private async retry(taskId: string, prompt: HeldPrompt): Promise<void> {
-    prompt.attempts += 1;
-    try {
-      await this.tasks.sendInput(taskId, prompt.input);
-    } catch (error) {
-      // Abandoned while the request was out: already reported, nothing left to decide.
-      if (!this.isHeld(taskId, prompt)) return;
-      if (!sendGotNoResponse(error)) {
-        this.release(taskId, prompt);
-        prompt.reject(error instanceof Error ? error : new Error(String(error)));
-        return;
-      }
-      this.schedule(taskId, prompt, error);
-      return;
-    }
-    if (!this.isHeld(taskId, prompt)) return;
-    this.release(taskId, prompt);
-    this.announce(taskId, {
-      type: 'inputSent',
-      payload: { attempts: prompt.attempts },
-      timestamp: Date.now(),
+    await new Promise<void>((resolve) => {
+      const wake = () => {
+        globalThis.clearTimeout(timer);
+        offOnline();
+        signal?.removeEventListener('abort', wake);
+        retries.wake = () => undefined;
+        resolve();
+      };
+      const timer = globalThis.setTimeout(wake, retryInMs);
+      const offOnline = this.network.onOnline(wake);
+      signal?.addEventListener('abort', wake, { once: true });
+      retries.wake = wake;
     });
-    prompt.resolve();
-  }
-
-  private isHeld(taskId: string, prompt: HeldPrompt): boolean {
-    return this.held.get(taskId)?.includes(prompt) ?? false;
-  }
-
-  private release(taskId: string, prompt: HeldPrompt): void {
-    const rest = (this.held.get(taskId) ?? []).filter((candidate) => candidate !== prompt);
-    if (rest.length) this.held.set(taskId, rest);
-    else this.held.delete(taskId);
+    return !retries.abandoned && !signal?.aborted;
   }
 }
 
@@ -276,25 +168,15 @@ function notify(listeners: ReadonlySet<Listener>, payload: unknown): void {
 }
 
 /**
- * The core's send opens the channel and reads the turn baseline before the prompt goes out,
- * and with the browser offline every one of those requests fails before `sendInput` is ever
- * called, so the outbox above never sees the prompt and the core reports it as failed. While
- * the browser says it is offline a prompt therefore does not enter the core at all: it waits
- * in the outbox and is sent, in order, once the network is back. Everything else on the
- * session is the core's, untouched.
- *
- * `send` returns the id the core gives the message when it goes out now; a prompt held offline
- * returns undefined, since the core only assigns the id once the network takes it.
- *
  * The outbox frames reach the app through this wrapper's own `raw` and `error` listeners: a chat
  * on the direct channel is served by Core without the event source, so no observer of this SDK
- * sees its stream.
+ * sees its stream. Closing the wrapper reports a prompt still waiting for the network. Everything
+ * else on the session, `send` included, is the core's, untouched.
  */
-export function holdSendsWhileOffline(
+export function reportOutboxFrames(
   session: AgentTaskSession,
   outbox: AgentInputOutbox
 ): AgentTaskSession {
-  const passThrough = (prompt: string) => !outbox.offline || !prompt.trim() || session.status === 'closed';
   const raws = new Set<Listener>();
   const errors = new Set<Listener>();
   const outboxListeners: Partial<Record<string, Set<Listener>>> = { raw: raws, error: errors };
@@ -311,15 +193,14 @@ export function holdSendsWhileOffline(
     },
   });
   // `session({ taskId, reopen: true })` closes a core session in `error` without this wrapper's
-  // `close`: a prompt held for the network would otherwise be handed to the closed session later.
+  // `close`; the core's close ends its own waits for the network.
   const stopWatchingClose = session.on('statusChange', ({ status }) => {
     if (status !== 'closed') return;
-    outbox.abandonGated(session, session.taskId);
     stopHearing();
     raws.clear();
     errors.clear();
   });
-  const gated: Pick<AgentTaskSession, 'send' | 'sendAndWait' | 'close' | 'on'> = {
+  const wrapped: Pick<AgentTaskSession, 'close' | 'on'> = {
     on: (event, handler) => {
       const off = session.on(event, handler);
       const own = outboxListeners[event];
@@ -330,26 +211,8 @@ export function holdSendsWhileOffline(
         off();
       };
     },
-    send: (prompt, options) => {
-      if (passThrough(prompt)) return session.send(prompt, options);
-      void outbox.holdUntilOnline(session, session.taskId, () => session.send(prompt, options))
-        .catch(() => undefined);
-      return undefined;
-    },
-    sendAndWait: (prompt, options) => {
-      if (passThrough(prompt)) return session.sendAndWait(prompt, options);
-      let turn: Promise<AgentTurnResult> | undefined;
-      return outbox
-        .holdUntilOnline(session, session.taskId, () => {
-          turn = session.sendAndWait(prompt, options);
-        })
-        .then(() => turn as Promise<AgentTurnResult>);
-    },
     close: () => {
-      if (session.status !== 'closed') {
-        outbox.abandonGated(session, session.taskId);
-        if (session.taskId) outbox.abandon(session.taskId);
-      }
+      if (session.status !== 'closed' && session.taskId) outbox.abandon(session.taskId);
       stopWatchingClose();
       stopHearing();
       raws.clear();
@@ -358,6 +221,6 @@ export function holdSendsWhileOffline(
     },
   };
   return new Proxy(session, {
-    get: (target, key) => (key in gated ? gated[key as keyof typeof gated] : Reflect.get(target, key, target)),
+    get: (target, key) => (key in wrapped ? wrapped[key as keyof typeof wrapped] : Reflect.get(target, key, target)),
   });
 }
