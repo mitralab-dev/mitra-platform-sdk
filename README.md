@@ -36,16 +36,21 @@ No app gerado pelo Code Studio, `VITE_MITRA_APP_ID` e `VITE_MITRA_API_URL` já v
 
 ## O que dá para fazer
 
-- `auth`: login com Google (`signInWithGoogle`), Microsoft (`signInWithMicrosoft`), código por e-mail ou e-mail e senha (`signInWithPassword` no popup da Mitra, ou `signInWithPasswordForm` no formulário do próprio app), mais `currentUser`, `onAuthStateChange` e `signOut`.
+- `auth`: login com Google (`signInWithGoogle`), Microsoft (`signInWithMicrosoft`), código por e-mail ou e-mail e senha (`signInWithPassword` no popup da Mitra, ou `signInWithPasswordForm` no formulário do próprio app), ou todos numa tela só (`signInWithAuthPage`), mais `currentUser`, `onAuthStateChange` e `signOut`.
 - `entities.<Tabela>`: `list`, `filter`, `get`, `create`, `bulkCreate`, `update`, `delete` e `deleteMany` nas tabelas do app.
 - `queries.execute(id, params)`: roda uma query salva no app.
 - `functions`: `execute` espera o resultado da Server Function; `executeAsync` devolve a execução para acompanhar com `getExecution` ou parar com `cancelExecution`. `publicFunctions` chama as Functions publicadas como públicas, sem login.
 - `integration.executeByAlias(alias, request)`: chama uma API externa configurada no app. A credencial do provedor fica na Mitra e não passa pelo browser.
 - `agentTasks.session(...)`: chat com agente, com `send`, `sendAndWait`, `cancel` e eventos como `delta`, `turnEnd` e `error`.
-  `send` devolve o id da mensagem; com o browser offline a mensagem espera a rede e `send` devolve `undefined`.
+  `send` devolve o id da mensagem, também com o browser dizendo offline: a mensagem sempre tenta sair. Sem resposta da rede nos passos antes da mensagem sair (canal, histórico), ela espera e tenta de novo depois de 2, 5, 10, 20 e 40 s, e na hora quando o browser dispara o evento `online`; com o browser dizendo online ela desiste depois dessas cinco esperas, e com ele dizendo offline esses passos seguem tentando a cada 40 s enquanto a sessão está aberta. O `POST /inputs` da mensagem não é repetido, porque uma tentativa que chegou ao servidor e perdeu a resposta gravaria a mensagem duas vezes, e a criação do chat também não: sem resposta, a mensagem falha e precisa ser mandada de novo. Ela sai uma vez só.
   `loadOlder()` traz a página anterior do histórico e põe antes de `history`; `hasOlder` diz se ainda há mais antiga.
-- `agentCredentials`: credenciais de provedor de IA e modelos disponíveis. `providers(agentId?)` devolve numa chamada só os provedores em que o próximo turno pode rodar, cada um com os modelos e a última leitura da assinatura.
+  O evento `contextCompacted` avisa quando o provedor compacta a conversa, e `turnEnd` e `sendAndWait` trazem `compactions`, a lista das compactações do turno (vazia quando não houve).
+  `history` traz a conversa do chat com as linhas dos subagentes, e a página conta só as linhas do próprio chat (num Copilot sem `count=root` ela conta todas, como antes); o card de um subagente também lê as dele com `loadSubagent(toolId, { limit?, before? })`. A sessão aberta por `taskId` só fica `idle` com `queue` e `subagents` já preenchidos, e o canal de um turno rodando reconecta a cada queda sem perder nem repetir texto. Depois do F5 num turno longo, o subagente que ainda roda volta a ter o card em `history` mesmo com a chamada dele fora da página carregada. Os comandos da fila (`steerQueueItem`, `removeQueueItem`, `editQueueItem` e `resumeQueue`) chamados enquanto o canal do turno religa esperam o canal e saem nele, só no mesmo turno. O evento de turno que o servidor entrega ao gancho do app (`AgentTurnEvent` da `@mitralab.io/sdk-core`) traz `wakeId` (o despertar que abriu o turno, `null` quando foi mensagem), e o de fim traz `backgroundAfter` (trabalhos em segundo plano ainda rodando); o `turnEnd` da sessão não muda. `send` e `sendAndWait` aceitam `clientMessageId`, e o evento `delivery` avisa a mensagem que demora a chegar ao servidor (`delayed`, depois `sent` ou `failed`); ela sai uma vez só quando a rede volta, então não mande de novo enquanto ela não falhar. Enquanto a mensagem espera a rede, o evento `raw` traz `inputUnsent` a cada falha (`attempt`, `reason`, `waitingForOnline`, que diz se o browser está dizendo offline, e `retryInMs`); fechar a sessão com a mensagem esperando emite `error` com `INPUT_UNSENT`, e ela não sai. `session({ taskId, reopen: true })` troca a sessão em `error` por uma nova; mensagem que a sessão antiga ainda esperava pela rede não sai e o `sendAndWait` dela rejeita.
+- `agentTasks.get(id)` traz `turn`, onde o turno do chat está (`RUNNING`, `QUEUED` ou `IDLE`) e como terminou o último, sem abrir sessão. `agentTasks.turnStates(ids)` faz o mesmo para vários chats numa chamada; id que não é UUID fica de fora.
+- Instruções próprias do chat: `agentTasks.create({ ..., instructions, folderKey })` e `agentTasks.setInstructions(id, texto | null)`. Só aceita `setInstructions` o chat criado com instruções ou com `folderKey`; chats com a mesma `folderKey` dividem pasta e instruções. Detalhes no [README da sdk-core](https://github.com/mitralab-dev/mitra-core-sdk#readme) e no CHANGELOG dela, seção 0.3.11.
+- `agentCredentials`: credenciais de provedor de IA e modelos disponíveis. `providers(agentId?)` devolve numa chamada só os provedores em que o próximo turno pode rodar, cada um com os modelos e a última leitura da assinatura. Os provedores aceitos são `ANTHROPIC`, `OPENAI` e `GOOGLE` (chave de API do Gemini e, com `startOAuth`/`exchangeOAuth`, conta Google, onde o Copilot liga).
 - `aiProviders.get()`: consulta tipada de `GET /copilot/api/v1/ai-providers`, com o token da sessão e o `X-App-Id` do cliente. Retorna engine ativa, quota pessoal, provedores personalizados, conexão OpenCode e `managedAiProfile`. O módulo oferece somente leitura: não altera preferências, cria tarefas ou conecta provedores.
+- `files`: arquivos do app, com `upload`, `get`, `getUrl`, `getUrls`, `download` e `delete`, mais os passos `requestUpload` e `confirmUpload` (ver [Arquivos do app](#arquivos-do-app)).
 
 `managedAiProfile` é `null` quando inelegível e pode estar ausente em backends anteriores. Quando o Copilot oferece Immersion, o perfil traz `profile: "IMMERSION"`, `agentType: "IMMERSION"`, `selectionMode: "FORCED"`, `model: "immersion"` e `requiredScope: "ACCOUNT"`. A leitura preserva a engine ativa e a quota pessoal; não calcula elegibilidade com base nelas. Falhas, inclusive `404` de backend sem a rota, chegam como `MitraApiError`.
 
@@ -57,6 +62,22 @@ Login por código no e-mail, para quem monta a própria tela:
 const { receipt } = await mitra.auth.requestEmailCode({ email })
 const user = await mitra.auth.verifyEmailCode({ receipt, code })
 ```
+
+### Tela única de login
+
+`signInWithAuthPage()` abre a página de login da Mitra numa tela de escolha, com os métodos que o app tem: Google e Microsoft sempre, e senha e código por e-mail quando estão ligados no app. A pessoa escolhe lá, e o SDK troca o código pela rota do método escolhido, como o método sozinho faria. É opcional: o app que não chama esse método continua igual. Chame direto do clique, antes de qualquer `await`, para o browser não bloquear o popup:
+
+```typescript
+const user = await mitra.auth.signInWithAuthPage()   // popup
+await mitra.auth.signInWithAuthPage({ mode: "redirect" })
+
+// no startup, para o modo redirect e para a aba aberta pelo link do e-mail
+const redirectedUser = await mitra.auth.completeAuthPageSignInRedirect()
+```
+
+- Como a pessoa pode escolher o código por e-mail, o pedido pendente fica no `localStorage` por 10 minutos, na chave `mitra_all_redirect_{appId}`, como no `signInWithEmail()`: o state de uso único e o endereço da página, nunca um token. O popup também espera até 10 minutos.
+- Se a pessoa terminar pelo link do e-mail em outra aba, o popup não recebe o resultado e a chamada termina por tempo esgotado; trate como popup cancelado.
+- Uma resposta da página sem o método escolhido é recusada, e o código não é trocado.
 
 ### Login por e-mail e senha
 
@@ -155,13 +176,63 @@ const { content } = await chat.sendAndWait("Resuma os pedidos de hoje")
 chat.close()
 ```
 
+### Arquivos do app
+
+Os arquivos que a pessoa envia pelo app ficam no storage da Mitra, registrados pelo Data Manager. Os bytes não passam pela API: o browser manda e lê direto do storage por um link assinado, que vale poucos minutos, e a API só autoriza e registra. As chamadas à API levam o token da sessão e o `X-App-Id`; o envio e o download saem pelo `fetch` do browser sem eles, porque o link já é a credencial.
+
+Envio a partir de um `<input type="file">`:
+
+```typescript
+// <input type="file" id="attachment"> e <button id="cancel">
+const input = document.querySelector<HTMLInputElement>("#attachment")!
+const cancel = document.querySelector<HTMLButtonElement>("#cancel")!
+
+input.addEventListener("change", async () => {
+  const picked = input.files?.[0]
+  if (!picked) return
+
+  const sending = new AbortController()
+  cancel.onclick = () => sending.abort()
+  try {
+    const file = await mitra.files.upload(picked, {
+      kind: "PERMANENT",
+      visibility: "PRIVATE",
+      signal: sending.signal,
+    })
+    await mitra.entities.Attachment.create({ fileId: file.id, name: file.name })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return
+    throw error
+  }
+})
+```
+
+Quem lê o arquivo depende da visibilidade, não de quem tem o `fileId`: `PRIVATE` só quem enviou, `APP` qualquer pessoa do app, `RESTRICTED` quem enviou e quem a regra do app liberar, por uma Server Function que roda em nome de um usuário; a execução pública de uma Server Function não recebe o link.
+
+Exibição pelo link de leitura:
+
+```typescript
+// <img id="preview">
+const { url } = await mitra.files.getUrl(attachment.fileId)
+document.querySelector<HTMLImageElement>("#preview")!.src = url
+```
+
+- `upload` pede o envio com o nome, o tipo e o tamanho do `File`, manda os bytes ao link com os headers que a API devolveu e confirma; só resolve com o arquivo `READY`. Um `Blob` que não é `File` precisa de `name` nas opções.
+- `kind`: `TEMPORARY` vence 7 dias depois do pedido de envio, `PERMANENT` fica até ser apagado.
+- Guarde o `id`, nunca o link: ele vence e autoriza sozinho quem o tiver. O link de `PRIVATE` e `RESTRICTED` vale 5 minutos e não se estende; o de `APP` aceita `expiresInSeconds` até 1 hora. Peça o link na hora de exibir, e peça outro quando uma imagem voltar a montar depois do prazo, pelo `expiresAt` ou no `onerror` do `<img>`. Para várias imagens, `getUrls(ids)` traz até 100 numa chamada. Aberto direto numa aba, o link baixa o arquivo com o nome original. `download(fileId)` devolve o conteúdo como `Blob`.
+- Recusa da API chega como `MitraApiError`, como nas outras chamadas: `FILE_TOO_LARGE`, `FILE_QUOTA_REACHED` e `FILE_PENDING_LIMIT_REACHED` no pedido de envio, `NOT_FOUND` para arquivo que a pessoa não pode ler.
+- Falha depois do pedido de envio chega como `FileTransferError`, com `step` (`send`, `confirm` ou `download`) e `fileId`, e nunca carrega o link. No `send`, o `upload` já apagou o arquivo pendente quando `cleanedUp` é `true`; com `false`, apague com `files.delete(fileId)`. No `confirm`, os bytes já estão no storage: confirme de novo com `files.confirmUpload(fileId)` ou apague. A exclusão que limpa um envio que falhou é uma chamada à plataforma como as outras, então a falha dela passa pelo `onError`; o erro do envio já traz `cleanedUp: false`.
+- O `signal` interrompe só a transferência dos bytes, e a chamada rejeita com o `signal.reason`, como o `fetch`: `AbortError` no `abort()` do exemplo. Um envio cancelado no meio já tentou apagar o arquivo pendente, que vence sozinho em 24 horas se a exclusão falhar. Sem `signal`, o browser não dá prazo à transferência. Um prazo por `AbortSignal.timeout(ms)` rejeita com `TimeoutError`, mas conta desde a criação do sinal, pedido de envio incluído, e corta um envio legítimo de 25 MiB numa rede lenta: dimensione pelo tamanho do arquivo.
+
+O comportamento completo, com as garantias sobre o link e os erros, está no [README do Core](https://github.com/mitralab-dev/mitra-core-sdk#arquivos-de-app), que este módulo usa sem mudar.
+
 ## Configuração
 
 | Campo | Obrigatório | Uso |
 |---|---|---|
 | `appId` | sim | ID do app no Code Studio |
 | `apiUrl` | sim | URL do API gateway da Mitra |
-| `onError` | não | callback com o `MitraApiError` das falhas de `entities`, `queries`, `functions`, `integration`, `agentTasks`, `agentCredentials` e `aiProviders`; `init()`, login, `publicFunctions` e falha de rede não passam por ele e são tratados no `catch` de cada chamada |
+| `onError` | não | callback com o `MitraApiError` das falhas de `entities`, `queries`, `functions`, `integration`, `agentTasks`, `agentCredentials`, `aiProviders` e das chamadas de `files` à API, inclusive a exclusão que limpa um envio que falhou; `init()`, login, `publicFunctions`, a transferência de `files` com o storage e falha de rede não passam por ele e são tratados no `catch` de cada chamada |
 | `authPageUrl` | não | URL da página de login da Mitra; sem ela, o SDK descobre sozinho |
 | `apiKey` | não | chave padrão de `auth.signInWithApiKey()`; só em código de servidor, nunca no bundle do browser |
 
@@ -195,8 +266,8 @@ Falha de rede chega como o erro do próprio `fetch` (`TypeError`), sem passar po
 ## Boas práticas
 
 - Chame `await mitra.init()` no startup, antes de montar a tela de login: `allowSignup`, `emailLoginEnabled`, `passwordLoginEnabled` e o login por e-mail dependem dele.
-- Com `mode: "redirect"`, chame no startup o `completeGoogleSignInRedirect()`, `completeMicrosoftSignInRedirect()` ou `completeEmailSignInRedirect()` do método que você usa. Cada um devolve `null` quando a URL não é dele. O link do e-mail completa o login no mesmo browser que pediu o código; em outro aparelho, a pessoa digita o código. O login por conexão de identidade (Sankhya Pass), pelo iframe ou por redirect, dispensa essa chamada: o `init()` já completa.
-- A sessão fica no `localStorage` do domínio do app, na chave `mitra_auth_{appId}`, e é renovada sozinha antes de vencer. A do login por conexão de identidade fica no `sessionStorage` da aba, na mesma chave. `signOut()` limpa a sessão e, em app com contas próprias, encerra a sessão no servidor: o refresh token deixa de renovar, e o access token já emitido vale até vencer.
+- Com `mode: "redirect"`, chame no startup o `completeGoogleSignInRedirect()`, `completeMicrosoftSignInRedirect()`, `completeEmailSignInRedirect()` ou `completeAuthPageSignInRedirect()` do método que você usa. Cada um devolve `null` quando a URL não é dele. O link do e-mail completa o login no mesmo browser que pediu o código; em outro aparelho, a pessoa digita o código. O login por conexão de identidade (Sankhya Pass), pelo iframe ou por redirect, dispensa essa chamada: o `init()` já completa.
+- A sessão fica no `localStorage` do domínio do app, na chave `mitra_auth_{appId}`, e é renovada sozinha antes de vencer. A do login por conexão de identidade fica no `sessionStorage` da aba, na mesma chave. `signOut()` limpa a sessão, inclusive o refresh token que o SDK legado guarda em `mitra-session`, e, em app com contas próprias, encerra a sessão no servidor: o refresh token deixa de renovar, e o access token já emitido vale até vencer.
 - Alguns apps recebem tokens extras junto da sessão, em `auth.allTokens`, liberados app por app pela Mitra. O de backoffice é o mais sensível: ele carrega os acessos que a pessoa tem no backoffice da Mitra, vale uma hora e fica no mesmo storage da sessão, onde qualquer script do domínio do app consegue ler. Leia ele por `auth.ensureFreshBackofficeToken()`, que renova o token quando está perto de vencer e devolve `null` quando o app ou a pessoa não têm esse acesso. Use só contra o backoffice e não repasse para outro serviço.
 - O SDK só repete uma requisição depois de renovar o token num `401`. Fora isso, quem decide repetir é o app.
 - Nunca coloque API key em código que vai para o browser, nem passe uma em `createClient({ apiKey })` num app de browser: o bundle entrega a chave a quem abrir o app. O `signInWithApiKey()` recusa rodar no browser, mas isso não tira do bundle uma chave escrita nele. Para processo sem pessoa, como cron ou coletor, use `@mitralab.io/functions-sdk` com `createClientFromApiKey`.

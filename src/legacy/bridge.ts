@@ -80,7 +80,8 @@ export class LegacySessionBridge {
 
       // The legacy package has no public sign-out API. `getConfig()` returns its
       // live config object, so removing credentials here safely disables legacy
-      // calls and refresh without coupling to its private localStorage key.
+      // calls and refresh. AuthModule removes the copy the legacy SDK
+      // persisted.
       const legacyConfig = getConfig();
       if (!session.token) delete legacyConfig.token;
       if (!refreshToken) delete legacyConfig.refreshToken;

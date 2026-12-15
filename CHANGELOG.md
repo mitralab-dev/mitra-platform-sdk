@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## 1.9.0-beta.2
+## 1.10.0-beta.0
 
 Sign-in by redirect through a customer SAML identity connection, where IAM, not the browser,
 talks to the customer's identity provider.
@@ -20,6 +20,166 @@ talks to the customer's identity provider.
   same as the OIDC flow.
 - The OIDC flow sends the same requests and bodies as before, and a pending request stored without
   `protocol` is still completed as OIDC.
+
+## 1.9.2
+
+With `@mitralab.io/sdk-core@0.3.15`.
+
+- Fixed: a chat never sent a message while `navigator.onLine` stayed `false` with the network up
+  (Chrome on Mac after a VPN toggle): the SDK held every message until an `online` event that
+  never came, and a reload did not help. The browser's offline flag no longer stops a send: the
+  message always goes out at once and, only when the network does not answer, waits and tries
+  again.
+
+### Behavior changes
+
+- `send` returns the message id also while the browser says it is offline, instead of
+  `undefined`.
+- A step before the message leaves (channel, history read) whose request got no response
+  tries again after 2, 5, 10, 20 and 40 s, and at once on the `online` event; before, those steps
+  failed the message at once. With the browser saying online it gives up after those five waits;
+  with it saying offline it keeps trying every 40 s while its session is open, instead of waiting
+  only for the `online` event.
+- The message's `POST /inputs` is no longer retried. Before, one that got no response tried again
+  up to 5 times, or, with the browser saying offline, waited for the `online` event. A try that
+  reached the server and lost its response would write the message twice, since the Copilot does
+  not dedupe by `clientMessageId`: the failed message is reported (`error`, and `sendAndWait`
+  rejects) and must be sent again. The `inputSent` frame on `raw` is gone, since
+  nothing is retried for it to report. Task creation is not retried either.
+- `inputUnsent` always carries `retryInMs`, and `attempt` starts at 1: the `attempt: 0` frame with
+  `The browser is offline.` is gone. `waitingForOnline` now only says the browser says offline.
+- The Copilot stream opens with the token in hand when its refresh fails but keeps the session
+  (network, IAM down), as REST requests do, instead of failing with `A fresh authenticated app
+  session is required`: offline past the token's lifetime the message kept failing there. With
+  no session it still fails that way.
+
+## 1.9.1
+
+With `@mitralab.io/sdk-core@0.3.14` (#228).
+
+- A subagent still running whose spawn row is older than the page a reopen loads (F5 in a long
+  turn) shows its card again in `history`, with the box's state, ahead of the oldest row, when the
+  box sends `opening` (mitralab-dev/mitra-sandbox#906); the row `loadOlder` brings takes its place,
+  with no second card.
+- The turn hook event that the server delivers to the app's Server Function (`AgentTurnEvent`
+  from `@mitralab.io/sdk-core`, not re-exported here) gains the optional `wakeId`, and its ended
+  event the optional `backgroundAfter`. The session's `turnEnd` is unchanged.
+
+### Behavior changes
+
+- `steerQueueItem`, `removeQueueItem`, `editQueueItem` and `resumeQueue` called while a turn runs
+  and its channel reconnects wait for the channel and go out on it, in the order they were called,
+  and only in that same turn, instead of failing at once with "the box channel is not connected
+  right now". A reconnect that gives up or a turn that ends during the wait leaves that error.
+- The direct channel's redial emits `channelConnected` only once the new wire takes input.
+- A tool call heard live whose row a later `loadOlder` brings keeps the subagent state the session
+  heard when the Copilot had not recorded it yet, instead of the row's older one.
+
+## 1.9.0
+
+Stable release of the 1.9.0-beta line, with `@mitralab.io/sdk-core@0.3.13`. An app on 1.8.7 gets
+everything below and in the beta sections.
+
+- `signOut()` also removes the refresh token that the deprecated `mitra-interactions-sdk` keeps in
+  `localStorage` (`mitra-session`), which stayed there after the sign-out. The sign-out of a tab
+  session leaves it, as it does the shared session.
+- Includes the sign-in through an identity connection, inside the host system's iframe
+  (1.9.0-beta.0, #189/#190) and by redirect with PKCE (1.9.0-beta.1, #197/#198), and the single
+  sign-in screen `signInWithAuthPage()` (1.9.0-beta.2, #203/#204). All of them are optional: an app
+  that does not call them signs in as before.
+- Includes `client.files` (1.9.0-beta.2, #200/#205) and, from sdk-core 0.3.11 to 0.3.13, the turn
+  state, the chat's own instructions and the `GOOGLE` provider (1.9.0-beta.3 and 1.9.0-beta.4).
+- Behavior changes for an app that uses `agentTasks` sessions, from 1.9.0-beta.4 and
+  1.9.0-beta.5: a running turn's live channel reconnects on every drop; a session opened by
+  `taskId` goes `idle` only after the box's `stateSent`; `history` keeps the subagent's rows and
+  the page counts only the chat's own rows (`count=root`).
+
+## 1.9.0-beta.5
+
+The queue with the session's open, the live channel that reconnects on every drop and the
+subagent's rows back in `history`, from `@mitralab.io/sdk-core@0.3.13` (mitra-core-sdk#164 and
+#158).
+
+- Depend on `@mitralab.io/sdk-core@0.3.13`. `session({ taskId })` on the box channel goes `idle`
+  only after the box's `stateSent`, with `queue` and `subagents` filled; until then the session
+  holds its events and lets them out in order, and a box that never sends it is waited for 2 s.
+  On a reopen, `queue` is set from `stateSent`.
+- Behavior change: a running turn's live channel reconnects on every drop, with the box's replay,
+  instead of once per turn. The error "Agent live channel disconnected after one recovery." is gone.
+- Behavior change: `history` keeps the subagent's rows again, as before 1.9.0-beta.4; the page
+  counts only the chat's own rows (`count=root`); a Copilot without `count` still counts every row. `loadSubagent` and the `thread` and
+  `parentToolId` options of `listMessages` stay.
+- `agentTasks.listMessages` takes `count: "root"`.
+- The offline hold of this SDK is unchanged: its `inputUnsent` and `inputSent` frames are not held
+  by the session's open. The details are in the Core changelog for 0.3.13.
+
+## 1.9.0-beta.4
+
+The `GOOGLE` provider and the chat resilience for the Crew, from `@mitralab.io/sdk-core@0.3.12`
+(mitra-core-sdk#161 and #158).
+
+- `client.agentCredentials` accepts `GOOGLE` for `saveApiKey`, `remove` and `usage` (a Gemini API
+  key) and for `startOAuth` and `exchangeOAuth` (a Google account), where the Copilot has them on.
+  `exchangeOAuth` may answer `connected: false` while the code is verified: the same call again
+  only asks. Device authorization stays `OPENAI` only.
+- Depend on `@mitralab.io/sdk-core@0.3.12`. Behavior change: the session's `history` holds only
+  the chat's own thread. A subagent's rows no longer enter it and a card reads them with the new
+  `session.loadSubagent(toolId, { limit?, before? })`; the tool call that spawned the subagent
+  stays in `history`. `agentTasks.listMessages` takes `thread: "root"` and `parentToolId`; `send`
+  and `sendAndWait` take `clientMessageId`; `session({ taskId, reopen: true })` replaces a session
+  in `error`; the session emits `delivery` for a message that has not reached the server in 20 s.
+  `delivery` counts only a message that reached the Core: while the browser is offline this SDK
+  holds the message before it and reports it with `inputUnsent` on `raw` instead.
+- A message held offline for a session that `reopen` closes is dropped and its `sendAndWait`
+  rejects, as when the app closes the session, instead of going later to the closed session.
+  The details are in the Core changelog for 0.3.12.
+- New exported type: `AgentSubagentHistory`.
+
+## 1.9.0-beta.3
+
+The turn state and the chat's own instructions, from `@mitralab.io/sdk-core@0.3.11`
+(mitra-copilot#585 and #589).
+
+- Depend on `@mitralab.io/sdk-core@0.3.11`. `client.agentTasks` now has `turnStates(ids)`, which
+  reads where the turn of several chats stands in one call (an id that is not a UUID is left out
+  before the request), and `setInstructions(id, instructions | null)`. `get` answers `turn` for a
+  chat on an agent box; `create` takes `instructions` and `folderKey`, and the task carries them
+  back. The session emits `contextCompacted`, and `turnEnd` and `sendAndWait` carry
+  `compactions`, always set and empty when the box sent none. The details are in the Core
+  changelog for 0.3.11.
+- New exported types: `AgentTaskTurn`, `AgentTaskLastTurn`, `AgentTaskTurnStateEntry` and
+  `AgentTurnCompaction`.
+
+## 1.9.0-beta.2
+
+App files through `client.files`, and a single sign-in screen with every method the app has.
+
+- Depend on `@mitralab.io/sdk-core@0.3.10` for its `files` module, exposed as `client.files`: app
+  files kept by the Data Manager under `/data-manager/api/v1/files`. `upload(fileOrBlob, options)`
+  requests the upload, sends the bytes to the signed link and confirms, resolving only with the
+  `READY` file; `requestUpload` and `confirmUpload` are the steps on their own. `get`, `getUrl`,
+  `getUrls` (1 to 100 ids), `download` and `delete` complete the module.
+- The API calls go through the Data Manager client of this SDK, with the session token,
+  `X-App-Id`, the renewal before the request and the global `onError`. The bytes go to the signed
+  link through the global `fetch`, without `Authorization`, `X-App-Id` or any other header this SDK
+  adds: the link is the credential, and storage gets only the headers the API signed it with.
+- An API refusal rejects with `MitraApiError`. A failure after the upload request rejects with the
+  Core `FileTransferError` (`step` `send`, `confirm` or `download`), now exported by this package,
+  and never carries the link; a failed send deletes the pending file first. A `signal` stops the
+  transfer with storage and the call rejects with `signal.reason` (`AbortError`, or `TimeoutError`
+  from `AbortSignal.timeout`). The transfer with storage does not reach `onError`.
+- New exported types: `FilesModule`, `FileUploadOptions`, `FileDownloadOptions`, `FileMetadata`,
+  `FileKind`, `FileVisibility`, `FileStatus`, `FileCreator`, `FileUpload`, `FileUploadInput`,
+  `FileReadUrl`, `FileReadUrlItem`, `FileReadUrlOptions`, `FileReadUrls` and `FileTransferStep`.
+- `auth.signInWithAuthPage({ mode? })` opens the Mitra sign-in page, in a popup or by redirect, on
+  a choice screen with the methods the app has: Google and Microsoft always, password and e-mail
+  code when the app has them on. The person chooses there, and the SDK exchanges the code through
+  the route of the chosen method. It is optional: an app that does not call it stays the same. In
+  `redirect` mode, and for the tab opened by the e-mail link, call
+  `auth.completeAuthPageSignInRedirect()` at startup; it returns `null` when the URL is not its
+  own. The pending request stays in `localStorage` for 10 minutes under
+  `mitra_all_redirect_{appId}`: the single-use state and the page address, never a token. An answer
+  from the page without the chosen method is refused, and the code is not exchanged.
 
 ## 1.9.0-beta.1
 
