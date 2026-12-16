@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.10.0
+
+Stable release of the 1.10.0-beta line, with `@mitralab.io/sdk-core@0.3.16`. An app on 1.9.2 gets
+everything in the two beta sections below. Both additions are optional: an app that does not use
+them signs in and chats as before.
+
+- Includes the sign-in by redirect through a customer SAML identity connection (1.10.0-beta.0,
+  #201/#199). It only runs when the connection's `protocol` is `"SAML"`.
+- Includes `workspaceId` in `agentTasks`, the workspace whose included AI pays for the chat
+  (1.10.0-beta.1, #232/#233).
+
 ## 1.10.0-beta.1
 
 With `@mitralab.io/sdk-core@0.3.16`.
