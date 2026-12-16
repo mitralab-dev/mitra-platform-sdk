@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.10.0-beta.1
+
+With `@mitralab.io/sdk-core@0.3.16`.
+
+- `agentTasks.create`, `agentTasks.session` and the session's `send` and `sendAndWait` take
+  `workspaceId?: string | number`, the workspace whose included AI pays for the chat: a UUID for a
+  workspace of the new Mitra, a positive integer for one of the old Mitra. The Copilot binds the
+  chat to it and refuses a person who is not a developer of that workspace. A T3 chat names its
+  workspace at creation. Without it, the person's own rule applies, as before. Details in the
+  sdk-core CHANGELOG, section 0.3.16.
+
 ## 1.10.0-beta.0
 
 Sign-in by redirect through a customer SAML identity connection, where IAM, not the browser,
