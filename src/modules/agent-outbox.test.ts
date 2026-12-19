@@ -366,6 +366,21 @@ describe('agent input outbox', () => {
       session.close();
     });
 
+    it('writes a sealed message on the box socket that announces sealed turns', async () => {
+      const inputs = copilot([accepted], BOX_WS_URL);
+      const { session, errors } = await openSession();
+      box().message({ type: 'hello', payload: { sealedTurns: true }, timestamp: 0 });
+
+      session.send('hello', { sealed: true });
+      await vi.waitFor(() => expect(box().frames()).toEqual([
+        { type: 'message', content: 'hello', sealed: true, clientMessageId: expect.stringMatching(CLIENT_MESSAGE_ID) },
+      ]));
+
+      expect(inputs).not.toHaveBeenCalled();
+      expect(errors).toEqual([]);
+      session.close();
+    });
+
     it('writes the interrupt on the box socket', async () => {
       const inputs = copilot([accepted], BOX_WS_URL);
       const { session, errors } = await openSession();
