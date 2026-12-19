@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.10.1
+
+With `@mitralab.io/sdk-core@0.3.17` (#236).
+
+- The session's `send` and `sendAndWait` take `sealed?: boolean`, the sealed turn: the box runs
+  that turn as text from outside the chat, with only the Mitra MCP (no writes, network or web
+  search), and the next turn without it is normal again. It goes only to a box that announces
+  sealed turns; otherwise, and without the box channel, the message is refused with
+  `AgentTaskTurnError` and `code: "SEALED_TURN_UNSUPPORTED"`. `agentTasks.sendInput`, which goes to
+  the Copilot, refuses a message with `sealed`. Nothing changes for an app that does not pass it.
+  Details in the sdk-core CHANGELOG, section 0.3.17.
+
 ## 1.10.0
 
 Stable release of the 1.10.0-beta line, with `@mitralab.io/sdk-core@0.3.16`. An app on 1.9.2 gets
